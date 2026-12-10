@@ -1,0 +1,27 @@
+[workspace]
+members = ["rein-policy", "rein-account", "spending-limit-policy"]
+resolver = "2"
+
+[workspace.package]
+edition = "2021"
+license = "Apache-2.0"
+version = "0.1.0"
+
+[workspace.dependencies]
+# Pinned exactly. See README.md "Deviation note": stellar-accounts 0.8.0
+# (latest OpenZeppelin release) requires soroban-sdk 28.0.0 — its `Policy`
+# trait is defined over SDK-28 types, so a policy contract implementing it
+# cannot be built with SDK 30. The compiled WASM still runs on Protocol 30.
+soroban-sdk = "=28.0.0"
+stellar-accounts = "=0.8.0"
+stellar-contract-utils = "=0.8.0"
+
+[profile.release]
+opt-level = "z"
+overflow-checks = true
+debug = false
+strip = "symbols"
+debug-assertions = false
+panic = "abort"
+codegen-units = 1
+lto = true

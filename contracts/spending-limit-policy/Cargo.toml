@@ -1,0 +1,22 @@
+[package]
+name = "spending-limit-policy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[package.metadata.stellar]
+cargo_inherit = true
+
+[lib]
+# cdylib for deployment; rlib so the other workspace crates' tests can
+# import this contract (e.g. rein-account's end-to-end __check_auth tests).
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
+stellar-accounts = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }

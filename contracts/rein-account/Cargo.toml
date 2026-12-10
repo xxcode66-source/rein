@@ -1,0 +1,27 @@
+[package]
+name = "rein-account"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[package.metadata.stellar]
+cargo_inherit = true
+
+[lib]
+# cdylib for deployment; rlib so the other workspace crates' tests can
+# import this contract.
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
+stellar-accounts = { workspace = true }
+stellar-contract-utils = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+# For the end-to-end __check_auth tests: the account is exercised with the
+# real policy contracts attached.
+rein-policy = { path = "../rein-policy" }
+spending-limit-policy = { path = "../spending-limit-policy" }
