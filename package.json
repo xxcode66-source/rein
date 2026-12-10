@@ -1,1 +1,19 @@
-{"description":"REIN — Agent Wallet with Real Limits (Stellar Hacks: Full Orbit). Workspaces: agent (Phase 2 client) and scripts (Phase 1 deploy tooling).","license":"Apache-2.0","name":"rein","private":true,"scripts":{"install:all":"npm install","test:agent":"npm --workspace rein-agent test","test:contracts":"cargo test --manifest-path contracts/Cargo.toml"},"type":"module","version":"0.2.0","workspaces":["agent","scripts"]}
+{
+  "description": "REIN — Agent Wallet with Real Limits (Stellar Hacks: Full Orbit). Workspaces: agent (Phase 2 client), scripts (Phase 1 deploy tooling), merchant (Phase 3 x402 demo API), facilitator (Phase 3 self-hosted x402 facilitator).",
+  "license": "Apache-2.0",
+  "name": "rein",
+  "private": true,
+  "scripts": {
+    "install:all": "npm install",
+    "test:agent": "npm --workspace rein-agent test",
+    "test:contracts": "cargo test --manifest-path contracts/Cargo.toml"
+  },
+  "type": "module",
+  "version": "0.2.0",
+  "workspaces": [
+    "agent",
+    "scripts",
+    "merchant",
+    "facilitator"
+  ]
+}

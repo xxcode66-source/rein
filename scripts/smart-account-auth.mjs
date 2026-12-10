@@ -168,22 +168,24 @@ async function waitForTx(server, hash, tries = 30) {
 }
 
 /**
- * Submit one invokeHostFunction authorized by an OZ smart account whose
- * owner is a Delegated G-address signer.
+ * Assemble (but do NOT send) one invokeHostFunction authorized by an OZ
+ * smart account whose owner is a Delegated G-address signer. Steps 1–4
+ * of the flow above: sign the envelope, simulate, sign the account entry
+ * (AuthPayload) + delegated entry, re-simulate, assemble the final tx.
  *
- * @param {object} opts
- * @param {StellarSdk.rpc.Server} opts.server
- * @param {string} opts.networkPassphrase
- * @param {StellarSdk.Keypair} opts.signerKeypair - Delegated signer (tx source too)
- * @param {string} opts.accountId - smart account contract ID (C...)
- * @param {StellarSdk.contract.AssembledTransaction} opts.assembled - built Client tx, NOT simulated
- * @param {number[]|null} opts.contextRuleIds - rule ID per auth context;
- *   null = all contexts under the owner Default rule (id 0). For an agent
- *   payment the contexts are under the agent rule (e.g. [2]).
- * @param {function} opts.log - logger
- * @returns {{ hash: string, getTransaction: object }}
+ * The returned tx is fully signed and ready to submit — OR to hand to an
+ * x402 facilitator as the `transaction` in the exact-scheme payload (the
+ * facilitator rebuilds it with its own fee bid and submits it). For x402,
+ * pass a small `expirationLedgerOffset` (the facilitator rejects entries
+ * expiring far past `latestLedger + maxTimeoutSeconds / ~5s`; the skill
+ * guidance is latestLedger + 12). The default (100) matches the Phase 1/2
+ * direct-submit flow.
+ *
+ * @returns {{ tx: StellarSdk.Transaction, simulation: object }}
+ *   tx — the signed, assembled transaction; simulation — the re-simulation
+ *   result (minResourceFee, events, transactionData).
  */
-export async function submitAsSmartAccountOwner({ server, networkPassphrase, signerKeypair, accountId, assembled, contextRuleIds = null, log = () => {} }) {
+export async function assembleSmartAccountTx({ server, networkPassphrase, signerKeypair, accountId, assembled, contextRuleIds = null, expirationLedgerOffset = 100, log = () => {} }) {
   const ownerAddress = signerKeypair.publicKey();
 
   // 1. Sign the ENVELOPE first, then simulate. An unsigned simulation fails
@@ -196,7 +198,7 @@ export async function submitAsSmartAccountOwner({ server, networkPassphrase, sig
   if (sim.error) throw new Error(`simulation failed: ${sim.error}`);
   const authEntries = sim.result.auth ?? [];
   log(`simulation ok: ${authEntries.length} auth entr(ies), latestLedger ${sim.latestLedger}`);
-  const expiration = sim.latestLedger + 100;
+  const expiration = sim.latestLedger + expirationLedgerOffset;
 
   // 2. Sign the smart-account entry (AuthPayload) + build the delegated entry.
   const signedEntries = [];
@@ -259,7 +261,7 @@ export async function submitAsSmartAccountOwner({ server, networkPassphrase, sig
     log('delegated owner auth entry built');
   }
 
-  // 4. Re-simulate with the signed entries, assemble, sign envelope, send.
+  // 4. Re-simulate with the signed entries and assemble the final tx.
   const sourceAccount = await server.getAccount(ownerAddress);
   const resimTx = new StellarSdk.TransactionBuilder(sourceAccount, {
     fee: '100',
@@ -273,6 +275,20 @@ export async function submitAsSmartAccountOwner({ server, networkPassphrase, sig
   if (resim.error) throw new Error(`re-simulation failed: ${resim.error}`);
   const finalTx = StellarSdk.rpc.assembleTransaction(resimTx, resim).build();
   finalTx.sign(signerKeypair);
+  return { tx: finalTx, simulation: resim };
+}
+
+/**
+ * Submit one invokeHostFunction authorized by an OZ smart account whose
+ * owner is a Delegated G-address signer.
+ *
+ * @param {object} opts - same as assembleSmartAccountTx
+ * @returns {{ hash: string, getTransaction: object }}
+ */
+export async function submitAsSmartAccountOwner({ server, networkPassphrase, signerKeypair, accountId, assembled, contextRuleIds = null, expirationLedgerOffset = 100, log = () => {} }) {
+  const { tx: finalTx } = await assembleSmartAccountTx({
+    server, networkPassphrase, signerKeypair, accountId, assembled, contextRuleIds, expirationLedgerOffset, log,
+  });
   log('sending...');
   const sent = await server.sendTransaction(finalTx);
   if (sent.status !== 'PENDING') {
