@@ -1,0 +1,155 @@
+// ReinOwner — owner-side management of the REIN smart account (Phase 2).
+//
+// Only the owner (Default rule, id 0) can change policy: add/remove
+// context rules, add/remove signers and policies. These calls are
+// authorized by the smart account itself, via the same AuthPayload +
+// delegated-entry flow as payments (scripts/smart-account-auth.mjs),
+// with contextRuleIds null (= all contexts under the Default rule).
+//
+// Used by the Phase 2 runner for the revoke test (F): a second agent
+// rule is added, exercised, then removed — the main agent rule (id 2)
+// is never touched by these operations. Testnet only.
+
+import * as StellarSdk from '@stellar/stellar-sdk';
+import { submitAsSmartAccountOwner } from './auth.mjs';
+
+const { ScVal, ScMapEntry } = StellarSdk.xdr;
+const sym = (s) => ScVal.scvSymbol(s);
+const i128 = (n) => StellarSdk.nativeToScVal(BigInt(n), { type: 'i128' });
+const addr = (g) => new StellarSdk.Address(g).toScVal();
+
+// ScVal builders copied from scripts/deploy.mjs (same contract, same
+// struct encoding): a contracttype struct is a map with SYMBOL keys,
+// sorted by key — the SDK's generic converter would use string keys,
+// which is wrong for structs.
+function structScVal(entries) {
+  const sorted = [...entries].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return ScVal.scvMap(sorted.map(([k, v]) => new ScMapEntry({ key: sym(k), val: v })));
+}
+
+function reinPolicyParamsScVal(perTxCap, merchants) {
+  return structScVal([
+    ['merchants', ScVal.scvVec(merchants.map(addr))],
+    ['per_tx_cap', i128(perTxCap)],
+  ]);
+}
+
+function spendingLimitParamsScVal(limit, periodLedgers) {
+  return structScVal([
+    ['period_ledgers', ScVal.scvU32(periodLedgers)],
+    ['spending_limit', i128(limit)],
+  ]);
+}
+
+// Rule IDs are assigned sequentially by the account (NextId counter, never
+// reused after a removal). Read the ID from the add_context_rule return
+// value, never assume it.
+function extractRuleId(getTransaction) {
+  const retval = getTransaction?.returnValue;
+  if (!retval || retval.type !== 'scvMap') {
+    throw new Error(`cannot read rule ID from return value: ${JSON.stringify(retval)}`);
+  }
+  for (const entry of retval.map ?? []) {
+    if (entry.key?.type === 'scvSymbol' && entry.key.sym.toString() === 'id') {
+      return entry.val.u32;
+    }
+  }
+  throw new Error(`rule ID not found in return value: ${JSON.stringify(retval)}`);
+}
+
+export class ReinOwner {
+  /**
+   * @param {object} config - loadConfig() result (needs ownerSecret)
+   * @param {object} [deps] - injectable for tests: { submit, log }
+   */
+  constructor(config, deps = {}) {
+    if (!config.ownerSecret) {
+      throw new Error('owner secret missing: set OWNER_SECRET_KEY or keep scripts/.deploy-identities.json');
+    }
+    this.cfg = config;
+    this.server = new StellarSdk.rpc.Server(config.rpcUrl, { allowHttp: false });
+    this.owner = StellarSdk.Keypair.fromSecret(config.ownerSecret);
+    this.submit = deps.submit ?? submitAsSmartAccountOwner;
+    this.log = deps.log ?? (() => {});
+  }
+
+  get ownerPublicKey() {
+    return this.owner.publicKey();
+  }
+
+  accountClient() {
+    return StellarSdk.contract.Client.from({
+      contractId: this.cfg.accountId,
+      rpcUrl: this.cfg.rpcUrl,
+      networkPassphrase: this.cfg.networkPassphrase,
+      publicKey: this.owner.publicKey(),
+    });
+  }
+
+  /**
+   * Add a CallContract(token) context rule with both policies, for a new
+   * agent signer. Mirrors scripts/deploy.mjs step 4.
+   *
+   * @param {object} opts
+   * @param {string} opts.signerPublicKey - Delegated signer for the rule
+   * @param {string} opts.name - human-readable rule name
+   * @param {string} [opts.tokenContract] - defaults to testnet USDC
+   * @param {bigint} [opts.perTxCap] - defaults to the main rule's cap
+   * @param {string[]} [opts.merchants] - allowlist (public keys)
+   * @param {bigint} [opts.dailyBudget] - defaults to the main rule's budget
+   * @param {number} [opts.periodLedgers] - defaults to 17280
+   * @returns {Promise<{ ruleId: number, hash: string }>}
+   */
+  async addAgentRule({
+    signerPublicKey,
+    name,
+    tokenContract = this.cfg.usdcContract,
+    perTxCap = 10_000_000n,
+    merchants,
+    dailyBudget = 100_000_000n,
+    periodLedgers = 17_280,
+  }) {
+    const account = await this.accountClient();
+    const policies = new Map();
+    policies.set(this.cfg.reinPolicyId, reinPolicyParamsScVal(perTxCap, merchants ?? []));
+    policies.set(this.cfg.spendPolicyId, spendingLimitParamsScVal(dailyBudget, periodLedgers));
+    const assembled = await account.add_context_rule({
+      context_type: { tag: 'CallContract', values: [tokenContract] },
+      name,
+      valid_until: null,
+      signers: [{ tag: 'Delegated', values: [signerPublicKey] }],
+      policies,
+    });
+    const { hash, getTransaction } = await this.submit({
+      server: this.server,
+      networkPassphrase: this.cfg.networkPassphrase,
+      signerKeypair: this.owner,
+      accountId: this.cfg.accountId,
+      assembled,
+      log: this.log,
+    });
+    return { ruleId: extractRuleId(getTransaction), hash };
+  }
+
+  /**
+   * Remove a context rule (revoke). The account uninstalls all policies
+   * on the rule and cleans up its stored data (signers, policies,
+   * metadata). The rule ID is never reused.
+   *
+   * @param {number} ruleId
+   * @returns {Promise<{ hash: string }>}
+   */
+  async removeAgentRule(ruleId) {
+    const account = await this.accountClient();
+    const assembled = await account.remove_context_rule({ context_rule_id: ruleId });
+    const { hash } = await this.submit({
+      server: this.server,
+      networkPassphrase: this.cfg.networkPassphrase,
+      signerKeypair: this.owner,
+      accountId: this.cfg.accountId,
+      assembled,
+      log: this.log,
+    });
+    return { hash };
+  }
+}

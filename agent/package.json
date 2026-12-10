@@ -1,0 +1,18 @@
+{
+  "dependencies": {
+    "@stellar/stellar-sdk": "17.4.0"
+  },
+  "description": "REIN agent client (Phase 2): a CLI + importable module that pays from the REIN smart account on Stellar testnet, inside on-chain policy limits. Testnet only.",
+  "license": "Apache-2.0",
+  "name": "rein-agent",
+  "private": true,
+  "scripts": {
+    "check": "node --check src/config.mjs && node --check src/amounts.mjs && node --check src/errors.mjs && node --check src/auth.mjs && node --check src/client.mjs && node --check src/owner.mjs && node --check src/cli.mjs && node --check src/index.mjs && node --check demo.mjs && node --check phase2.mjs",
+    "demo": "node demo.mjs",
+    "pay": "node src/cli.mjs pay",
+    "status": "node src/cli.mjs status",
+    "test": "node --test test/*.test.mjs"
+  },
+  "type": "module",
+  "version": "0.2.0"
+}

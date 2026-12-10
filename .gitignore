@@ -43,4 +43,5 @@ test_snapshots/
 scripts/.deploy-identities.json
 scripts/.deploy-state.json
 scripts/.smoke-results.json
+scripts/.phase2-results.json
 scripts/.fund-results.json
