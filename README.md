@@ -68,7 +68,7 @@ dashboard records denials from facilitator/server responses).
 |---|---|
 | Phase 0 — Research | Done (`docs/RESEARCH.md`) |
 | Phase 1 — Policy contract + tests + testnet deploy | **Done 2026-12-10**: contracts + 60 tests green + WASM built; deployed to testnet (account `CBSI23FBHGMJASQHFQCFBPEOJTNUMGPXQR6WTXWY63BZZ7VSJH362AYP`), funded with 50 USDC, live smoke test passed (approved 0.5 USDC payment + over-cap and unknown-merchant rejections). See `docs/DEPLOYMENTS.md`. Note: the Stellar CLI cannot reach testnet RPC from this VM, so deploy/smoke test go through the Node scripts (`@stellar/stellar-sdk` 17.4.0). |
-| Phase 2 — Agent payments via CLI/script | Not started |
+| Phase 2 — Agent payments via CLI/script | **Done 2026-12-10**: reusable agent client in `agent/` (CLI + module, 16 unit tests); behaviors A–G demonstrated live on testnet through the client (approved 0.5 USDC tx `5b01dd0f...`, over-cap / unknown-merchant / disallowed-asset / over-budget / post-revoke / self-modification all rejected; budget drained to 10/10 USDC, account 39.5 USDC). One real bug found and fixed: two copies of the JS SDK broke auth — repo is now npm workspaces with a single hoisted SDK 17.4.0. See `docs/PHASE2.md`. Gate 2: **PASS**, no scope cut. |
 | Phase 3 — Merchant demo + x402 | Not started |
 | Phase 4 — Docs + one-command demo | Partial (README/AGENTS.md exist; demo script is Phase 2+) |
 | Phase 5 — Dashboard | Not started |
@@ -202,6 +202,18 @@ Node >= 22.12. Ensure `~/.cargo/bin` is on PATH:
 export PATH="$HOME/.cargo/bin:$PATH"
 ```
 
+Install the JavaScript dependencies **once, at the repo root** (the
+repo is an npm workspaces monorepo — `agent` + `scripts` — and
+`@stellar/stellar-sdk` 17.4.0 is hoisted once to the root
+`node_modules`). Never install the SDK inside a subdirectory: two
+copies of the SDK break smart-account auth (js-xdr objects from one
+copy fail the other copy's type checks — found and proven in Phase 2,
+see `docs/PHASE2.md`).
+
+```sh
+npm install   # at the repo root
+```
+
 ### Build
 
 ```sh
@@ -246,21 +258,40 @@ RPC from this VM, so deployment goes through this Node script
 ./scripts/demo.sh
 ```
 
-Phase 1 has no demo script yet; the one-command demo lands in Phase 2
-(agent payments) and is completed in Phase 4. Until then, the verifiable
-artifact is `cargo test` + the testnet deployment in `docs/DEPLOYMENTS.md`.
+Runs `agent/demo.mjs`: one approved payment, one over-cap denial, one
+unknown-merchant denial. Each run spends 0.5 USDC of the daily budget.
+Note: after the Phase 2 live run the main rule's budget is exhausted
+(10/10 USDC) until the rolling window moves (~Dec 11), so the demo's
+approved payment will be denied until then — that is the budget
+working, not a demo bug. See `docs/PHASE2.md`.
+
+### Agent client (Phase 2)
+
+```sh
+node agent/src/cli.mjs status
+node agent/src/cli.mjs pay --to <G-address> --amount 0.5
+node agent/src/cli.mjs pay --to <G-address> --amount 0.5 --json
+node agent/src/cli.mjs prepare-stranger
+cd agent && npm test   # 16 unit tests (offline)
+```
+
+Full docs: `agent/README.md`. Live A–G evidence: `docs/PHASE2.md`.
 
 ## Behavior matrix (each has a test AND, from Phase 2, a testnet demo)
 
-| ID | Behavior | Expected |
-|---|---|---|
-| A | Approved merchant + within caps + budget left | Succeeds |
-| B | Unknown merchant | Rejected (`MerchantNotAllowed`, 3302) |
-| C | Amount > per-tx cap | Rejected (`PerTxCapExceeded`, 3301) |
-| D | Cumulative spend > daily budget | Rejected (`SpendingLimitExceeded`, 3221); budget resets as the rolling window moves |
-| E | Disallowed asset | Rejected (`AssetNotAllowed`, 3303) |
-| F | After revoke (agent rule/signer/policy removed) | Rejected (authorization fails) |
-| G | Agent tries to change policy | Rejected (cannot authorize account management) |
+| ID | Behavior | Expected | Live evidence (Phase 2) |
+|---|---|---|---|
+| A | Approved merchant + within caps + budget left | Succeeds | tx `5b01dd0f128cd57322434b48f70af5967cbc5f1c73f98b6b44b080aee6387418` |
+| B | Unknown merchant | Rejected (`MerchantNotAllowed`, 3302) | Rejected, `Error(Auth, InvalidAction)`, no tx |
+| C | Amount > per-tx cap | Rejected (`PerTxCapExceeded`, 3301) | Rejected, `Error(Auth, InvalidAction)`, no tx |
+| D | Cumulative spend > daily budget | Rejected (`SpendingLimitExceeded`, 3221); budget resets as the rolling window moves | 9 × 1 USDC succeeded, 10th rejected; `cached_total_spent` 10/10 USDC; reset proven in unit tests (live reset needs ~24h) |
+| E | Disallowed asset | Rejected (`AssetNotAllowed`, 3303) | Rejected, `Error(Auth, InvalidAction)`, no tx (native XLM SAC) |
+| F | After revoke (agent rule/signer/policy removed) | Rejected (authorization fails) | Second rule (id 3) revoked; payment after revoke rejected; main rule id 2 intact |
+| G | Agent tries to change policy | Rejected (cannot authorize account management) | Rejected, `Error(Auth, InvalidAction)`; cap still 1 USDC |
+
+See `docs/PHASE2.md` for the full evidence table and the honest note
+on denial attribution: the live error text is generic, so the specific
+policy is attributed by construction and proven by the unit tests.
 
 ## Threat model (short — full version in `docs/ARCHITECTURE.md`)
 

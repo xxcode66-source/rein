@@ -75,9 +75,34 @@ Notes:
   `invoke_host_function: trapped`) also exists from before the auth
   flow was implemented; it changed no state.
 
+## Phase 2 — agent payments via CLI/script (2026-12-10)
+
+Full evidence: `docs/PHASE2.md`. Summary:
+
+- Agent client in `agent/` (`ReinAgent` + `ReinOwner`, CLI
+  `pay`/`status`/`prepare-stranger`, demo `./scripts/demo.sh`).
+- Behaviors A–G all demonstrated live through the client: A approved
+  0.5 USDC → tx `5b01dd0f128cd57322434b48f70af5967cbc5f1c73f98b6b44b080aee6387418`;
+  B/C/E/G rejected (`Error(Auth, InvalidAction)`, no tx); D budget
+  drained with 9 × 1 USDC payments, 10th rejected,
+  `cached_total_spent` 10/10 USDC; F second agent rule (id 3) added,
+  exercised, revoked — main rule id 2 untouched.
+- Ending state: account 39.5 USDC, budget exhausted until the rolling
+  window moves (~Dec 11).
+- Repo is now npm workspaces (root `package.json`): `@stellar/stellar-sdk`
+  17.4.0 hoisted once to the repo root — see PHASE2.md "The one real
+  bug found in Phase 2" for why a second copy breaks auth.
+
 ## How to verify
 
 ```sh
+export PATH="$HOME/.cargo/bin:$PATH"
+cd ~/workspace/rein
+npm install                          # once, at repo root (workspaces)
+cd contracts && cargo test           # 60 unit tests
+cd ../agent && npm test              # 16 unit tests
+node ../agent/src/cli.mjs status     # read-only: balances, limits, spend
+node agent/phase2.mjs                # live A–G (spends USDC)
 # Contract IDs resolve on testnet (Lab / Horizon):
 #   https://horizon-testnet.stellar.org/accounts/CBSI23FBHGMJASQHFQCFBPEOJTNUMGPXQR6WTXWY63BZZ7VSJH362AYP
 # Re-run the checks:
