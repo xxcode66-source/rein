@@ -28,11 +28,12 @@ contracts/          Soroban workspace (Rust)
   rein-policy/      Custom Policy: per-tx cap + merchant allowlist (+ asset check) + rolling daily budget; NO event on the payment path (see Rules below)
   rein-account/     Thin OZ smart-account contract (Default rule, __check_auth)
   spending-limit-policy/  Thin wrapper around OZ native spending_limit policy
-agent/              Agent client (Phase 2: CLI/script paying from the smart account)
-merchant/           Merchant demo API (Phase 3: x402 endpoint)
-web/                Dashboard (Phase 5: passkey login, policy, budget, revoke)
-scripts/            Deploy + demo scripts
-docs/               ARCHITECTURE.md, RESEARCH.md, DEPLOYMENTS.md
+agent/              Agent client (Phase 2: CLI/script paying from the smart account) + x402 client (Phase 3: src/x402.mjs)
+merchant/           Merchant demo API (Phase 3: x402 endpoint, /api/premium + /api/vip)
+facilitator/        Self-hosted x402 facilitator, raised fee ceiling (Phase 3 fallback)
+web/                Dashboard (Phase 5: passkey login, policy, budget, revoke — not yet created)
+scripts/            Deploy + demo scripts (deploy.mjs, add-x402-rule.mjs, demo.sh, e2e-x402.mjs, ...)
+docs/               ARCHITECTURE.md, RESEARCH.md, DEPLOYMENTS.md, PHASE2.md, PHASE3.md, PHASE4.md
 ```
 
 ## Versions (pinned — do not bump without recording why)
@@ -46,13 +47,19 @@ docs/               ARCHITECTURE.md, RESEARCH.md, DEPLOYMENTS.md
   runs on Protocol 30 testnet regardless.
 - JavaScript SDK **17.4.0**, Node **>= 22.12** (this VM: Node v24.22.1).
   **The repo is an npm workspaces monorepo (root `package.json`,
-  workspaces `agent` + `scripts`); the SDK is hoisted ONCE to the repo
-  root `node_modules`. Never install `@stellar/stellar-sdk` inside a
-  subdirectory: two copies break smart-account auth (js-xdr objects
-  from one copy fail the other copy's type checks — proven in Phase 2,
-  see `docs/PHASE2.md`). Install once at the repo root: `npm install`.
-  The root `package-lock.json` is the committed lockfile.**
+  workspaces `agent` + `scripts` + `merchant` + `facilitator`); the SDK
+  is hoisted ONCE to the repo root `node_modules`. Never install
+  `@stellar/stellar-sdk` inside a subdirectory: two copies break
+  smart-account auth (js-xdr objects from one copy fail the other
+  copy's type checks — proven in Phase 2, see `docs/PHASE2.md`).
+  Install once at the repo root: `npm install`. The root
+  `package-lock.json` is the committed lockfile.**
 - Rust **1.99.1** (stable), target `wasm32v1-none`
+- x402 rule: rein-policy **v2 only** (`CBZ4SJU7K6ZJ64GJTIU4MWWSU55YHC5CEPPDXHEIZZQ6VV5U2KU6GDHY`
+  in the live deployment), cap 1 USDC, budget 10 USDC / 17,280 ledgers.
+  The x402 rule id + policy id resolve from `scripts/.deploy-state.json`
+  (`x402` block) via `agent/src/config.mjs` `loadX402Config()` — never
+  hardcode them (see `scripts/e2e-x402.mjs`).
 - Testnet USDC: issuer `GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5`,
   contract `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA`, 7 decimals
 
@@ -86,11 +93,39 @@ node scripts/deploy.mjs
 # 5. Agent client (Phase 2): pay from the smart account
 node agent/src/cli.mjs status
 node agent/src/cli.mjs pay --to <G-address> --amount 0.5
-cd agent && npm test   # 16 unit tests (offline)
+cd agent && npm test   # 23 unit tests (offline)
 
-# 6. Demo (Phase 2+; one command, see README.md "How to run")
+# 6. Demo (Phase 4; one command, see README.md "How to run")
 ./scripts/demo.sh
+# ./scripts/demo.sh bootstraps a fresh clone (deploy + fund + x402 rule),
+# runs the Phase 2 direct demo + the Phase 3 x402 e2e, and prints the
+# evidence. It spends 1.00 testnet USDC per full run (0.5 direct + 0.5
+# x402). Parts are skipped honestly when a rule's budget has no headroom
+# (see scripts/demo-headroom.mjs) — that is the budget working, not a
+# demo bug. Flags: --skip-bootstrap, --skip-phase2, --fresh-x402-rule.
+
+# 7. x402 merchant demo (Phase 3, manual)
+NODE_USE_ENV_PROXY=1 node merchant/src/server.mjs   # terminal 1
+NODE_USE_ENV_PROXY=1 node scripts/e2e-x402.mjs http://localhost:3000  # terminal 2
+
+# 8. Checks (no JS formatter is configured in this repo; the checks are
+#    node --check per workspace + cargo fmt for Rust)
+cd agent && npm run check && cd ../merchant && npm run check && cd ../facilitator && npm run check
+cd ../contracts && cargo fmt --check   # run from inside contracts/ (the root Cargo.toml is a virtual manifest)
 ```
+
+## Demo state (read this before re-running the demo)
+
+- `scripts/.deploy-state.json` + `.deploy-identities.json` are
+  gitignored testnet state (contract IDs, tx hashes, secret keys, mode
+  600). A fresh clone has neither: `./scripts/demo.sh` creates both by
+  deploying fresh contracts with fresh identities.
+- The live deployment's main agent rule (id 2) and x402 rule (id 5)
+  each have a 10 USDC rolling daily budget. A demo run spends 0.5 USDC
+  from each. When a rule's budget is exhausted, `demo.sh` skips that
+  part (Phase 2) or creates a fresh x402 rule once
+  (`scripts/add-x402-rule.mjs --force`).
+- Never run the demo against mainnet. Never commit the state files.
 
 ## Rules for working here
 

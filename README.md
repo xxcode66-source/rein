@@ -27,6 +27,11 @@ Code quality 20. Only work done during the submission period is scored.
   the whole wallet.
 - **Agent developers** who need a spending policy their users can actually
   trust, because the limits live in a contract, not in a prompt.
+- **Judges / reviewers**: run `./scripts/demo.sh` — one command, from a
+  fresh clone — and watch an agent pay inside its limits, then get denied
+  when it tries to exceed them. Every claim in this README is backed by a
+  real testnet transaction hash in `docs/DEPLOYMENTS.md`, `docs/PHASE2.md`,
+  or `docs/PHASE3.md`.
 
 ## What it does
 
@@ -61,13 +66,17 @@ on 2026-12-10 (see `docs/PHASE3.md`).
 ## Architecture
 
 ```mermaid
-flowchart TD
-    Owner["Owner\n(passkey / Delegated key)"] -->|Default rule: management only| Acct["rein-account\nOZ Smart Account (C-address)"]
-    Agent["Agent\n(Ed25519 key, untrusted)"] -->|CallContract(USDC) rule| Acct
-    Acct -->|__check_auth| SL["spending-limit-policy\n(native OZ: daily budget, rolling 24h)\nmain rule only — emits an event,\nso it must stay off x402 rules"]
-    Acct -->|__check_auth| RP["rein-policy v2 (custom)\nper-tx cap + merchant allowlist + asset check\n+ rolling daily budget; NO event on the\npayment path"]
-    Acct -->|transfer| USDC["Testnet USDC SAC\nCBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA"]
-    USDC --> Merchant["Merchant\n(x402 / MPP endpoint, Phase 3)"]
+flowchart LR
+    Owner["Owner<br/>(passkey / Delegated key)"] -->|Default rule: management only| Acct["rein-account<br/>OZ Smart Account (C-address)"]
+    Agent["Agent<br/>(Ed25519 key, untrusted)"] -->|CallContract(USDC) rule| Acct
+    Acct -->|__check_auth: every attached policy must pass| RP["rein-policy v2 (custom)<br/>per-tx cap + merchant allowlist<br/>+ asset check + rolling daily budget<br/>NO event on the payment path"]
+    Acct -->|__check_auth: every attached policy must pass| SL["spending-limit-policy<br/>native OZ daily budget, rolling 24h<br/>main rule only (emits an event,<br/>so it stays off x402 rules)"]
+    Agent -->|1. GET /api/premium| Merchant["Merchant (x402 endpoint)"]
+    Merchant -->|2. 402 + PAYMENT-REQUIRED| Agent
+    Agent -->|3. signed auth entry<br/>(no envelope signatures)| Fac["x402 facilitator<br/>OZ Channels / AgentSmith<br/>/verify + /settle"]
+    Fac -->|4. settle tx| USDC["Testnet USDC SAC<br/>transfer 0.50 USDC"]
+    Fac -->|5. PAYMENT-RESPONSE| Merchant
+    Merchant -->|6. 200 premium content| Agent
 ```
 
 Enforcement happens in the Soroban runtime inside `__check_auth`, when a
@@ -77,6 +86,30 @@ executes. For x402, the facilitator's simulation is where a denial
 surfaces, and a denied attempt creates **no on-chain transaction** (the
 dashboard records denials from facilitator/server responses).
 
+## Threat model
+
+The enforcement point is named first, because everything below follows
+from it: **limits are enforced by the Soroban runtime inside the smart
+account's `__check_auth`, at the moment a payment is authorized.** The
+client, the merchant, and the facilitator can ask for a payment, but
+none of them can authorize one past the policies. A policy panic fails
+the whole authorization, so the transaction never executes. Denied
+attempts create no transaction at all.
+
+| Attacker / failure | What they can do | What they CANNOT do (and why) |
+|---|---|---|
+| **Prompt-injected, buggy, or malicious agent** holding the agent key | Spend up to the daily budget, only to allowlisted merchants, only in the allowed asset, only under the per-tx cap. | Exceed any limit: every `transfer` runs through `__check_auth` and all attached policies must pass. Drain the wallet: the worst case is the daily budget (10 USDC in the demo), never the balance. |
+| **Attacker who steals the agent key** | Same as the agent above — the key is untrusted by design. | Change the limits, add a merchant, or revoke the owner: policy management requires authorization from the account itself, only satisfiable via the owner's Default rule (behavior G, proven live). |
+| **Agent tries to raise its own cap / add a merchant** | Nothing: the call cannot be authorized under its `CallContract(token)` rule. | See behavior G — rejected, cap read back unchanged at 1 USDC. |
+| **Allowlisted merchant turns malicious** | Receive payments up to the cap/budget while listed. | Receive anything after the owner removes it from the allowlist — removal is instant and owner-only. The policy judges a merchant's identity, not its honesty. |
+| **Replayed authorization** | Nothing useful: Soroban auth entries carry a host-enforced nonce and a `signatureExpirationLedger`; the OZ account binds the signature payload to the account address and the selected `context_rule_ids`. | Replay a captured signature against another account, after expiry, or under a different rule. Even a hypothetical replayed transfer would be charged against the budget again, never free. |
+| **Concurrent payments racing the budget** | Submit many payments at once. | Sneak past the budget: each `transfer` is authorized and executed atomically in ledger order; the second payment executed sees the first one's spend entry and is rejected (proven in unit tests). |
+| **Malicious or failed facilitator** | Refuse to settle, or settle only what it verifies. | Settle a payment the policy denies: the facilitator simulates first, and a policy denial fails the simulation (`/verify` invalid, no tx). It also cannot invent a payment: settlement is the on-chain `transfer` the agent authorized. It CAN lie about whether the goods were delivered after a successful payment — payment settlement is on-chain and verifiable; the goods are not. |
+| **Compromised owner key / passkey** | Change or remove all limits. | Nothing stops this — by design. The owner is the trust root. If the owner key is lost, the account's Default rule (and therefore management) is lost with it; keep the owner's Default rule valid forever (removing it locks the account permanently). |
+| **Bugs in unaudited kit code, OZ contracts, or the network** | Cause failures the policies cannot see. | The audit scope is stated honestly in Warnings below (OZ audit covers v0.7.0 RC, not v0.8.0; the Smart Account Kit integration is unaudited; `rein-policy` is unaudited by definition). The native `spending_limit` policy adds `cached_total_spent + amount` with plain i128 addition — a limit near `i128::MAX` could overflow the sum; in this repo's release profile (`overflow-checks = true`) that panics and fails closed. |
+| **Price / decimal confusion** | Quote a price in the wrong units. | The policy cannot detect it: it enforces amounts in the token's smallest units (testnet USDC, 7 decimals). A merchant quoting another token's units is a merchant-side error. |
+| **Slow round trip (liveness, not safety)** | Let an auth entry expire before settlement. | x402 auth entries expire ~60s after the latest ledger (`latestLedger + 12`); a slow round trip can expire a payment before it settles. `fetchWithX402` does not retry today. The payment simply does not happen — funds stay safe. |
+
 ## Status
 
 | Area | Status |
@@ -85,17 +118,18 @@ dashboard records denials from facilitator/server responses).
 | Phase 1 — Policy contract + tests + testnet deploy | **Done 2026-12-10**: contracts + 76 tests green + WASM built; deployed to testnet (account `CBSI23FBHGMJASQHFQCFBPEOJTNUMGPXQR6WTXWY63BZZ7VSJH362AYP`), funded with 50 USDC, live smoke test passed (approved 0.5 USDC payment + over-cap and unknown-merchant rejections). See `docs/DEPLOYMENTS.md`. Note: the Stellar CLI cannot reach testnet RPC from this VM, so deploy/smoke test go through the Node scripts (`@stellar/stellar-sdk` 17.4.0). |
 | Phase 2 — Agent payments via CLI/script | **Done 2026-12-10**: reusable agent client in `agent/` (CLI + module, 16 unit tests); behaviors A–G demonstrated live on testnet through the client (approved 0.5 USDC tx `5b01dd0f...`, over-cap / unknown-merchant / disallowed-asset / over-budget / post-revoke / self-modification all rejected; budget drained to 10/10 USDC, account 39.5 USDC). One real bug found and fixed: two copies of the JS SDK broke auth — repo is now npm workspaces with a single hoisted SDK 17.4.0. See `docs/PHASE2.md`. Gate 2: **PASS**, no scope cut. |
 | Phase 3 — Merchant demo + x402 | **Done 2026-12-10**: facilitator probe (rule 5) — OZ Channels and AgentSmith both `/verify` AND `/settle` a REIN smart-account payment live (OZ tx `e0c7642786490a509597bc75a8fec607e18847bf6224e76855ddc3d4f34a45e6`, AgentSmith tx `fe1f31310e5f486d2cce28f37b05cb22731a0c00b607bbaab6baebea6290795f`); x402.org cannot (fee ceiling 50,000 stroops vs REIN's ~596k cold / ~117k warm). Merchant demo API in `merchant/` + agent x402 client (`agent/src/x402.mjs`, 23 unit tests) + self-hosted facilitator fallback (`facilitator/`, raised 1,000,000-stroop ceiling). End-to-end live: agent pays 0.50 USDC for `/api/premium` via AgentSmith (tx `23e735a999bb05666c3ea062b3ecc43d2fcfb90d8c0481639f7a811e7f7dd8d0`); over-cap `/api/vip` (2 USDC) denied with no tx hash. See `docs/PHASE3.md`. |
-| Phase 4 — Docs + one-command demo | Partial (README/AGENTS.md exist; demo script is Phase 2+) |
+| Phase 4 — Docs + one-command demo | **Done 2026-12-11**: this README, `AGENTS.md`, `scripts/demo.sh` (one command: bootstrap a fresh clone, run the Phase 2 direct demo + the Phase 3 x402 end-to-end, print evidence), `docs/PHASE4.md` (clean-clone verification record). Latest demo run settled another premium payment live, tx `03dcf994ac0b63554a86c230f4ef5a5ebf24cee82797e6abbafc66bdb81711a5` (ledger 6180008). |
 | Phase 5 — Dashboard | Not started |
 | Phase 6 — Polish + submit | Not started (submit Dec 27–28) |
 | MPP support | Stretch — not started |
 | Sponsored fees via Relayer | Stretch — not started |
 | Per-merchant limits | Stretch — not started |
 
-Nothing is mocked in Phase 1: the contracts are real Soroban contracts,
-the tests run against the real SDK test environment, and the deployment
-targets real Stellar testnet. Anything mocked in later phases will be
-labeled **MOCK** here and in code.
+Nothing is mocked in Phases 1–4: the contracts are real Soroban contracts,
+the tests run against the real SDK test environment, the deployment targets
+real Stellar testnet, and every transaction hash in this README is a real
+testnet transaction. Anything mocked in later phases will be labeled
+**MOCK** here and in code.
 
 ## Prior art — read this before calling it novel
 
@@ -173,7 +207,7 @@ already exists, so the working product has to earn it.
 **JavaScript SDK pin (exact, not a range):** the Smart Account Kit
 declares `@stellar/stellar-sdk ^17.4.0`, and that range already resolves to
 **17.5.0** (verified 2026-12-10: kit 0.11.1 installs stellar-sdk 17.5.0).
-Phase 5's `package.json` must pin `@stellar/stellar-sdk` to exactly
+The repo's `package.json` files must pin `@stellar/stellar-sdk` to exactly
 `17.4.0`, the hackathon pin — never a `^` range.
 
 **Deviation note (honest, not silent):** the brief pinned Soroban Rust SDK
@@ -210,12 +244,56 @@ and the change recorded here.
 
 ## How to run
 
-Prereqs: Rust stable + `wasm32v1-none` target, Stellar CLI 30.0.1,
-Node >= 22.12. Ensure `~/.cargo/bin` is on PATH:
+### Prerequisites
+
+| Tool | Version | Install |
+|---|---|---|
+| Node.js | >= 22.12 | https://nodejs.org (or your package manager) |
+| npm | ships with Node | — |
+| Rust (stable) | 1.99.1 used here; any recent stable works | `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \| sh -s -- -y` |
+| Rust target | `wasm32v1-none` | `rustup target add wasm32v1-none` |
+| `rustfmt` (for `cargo fmt`) | ships with the default rustup profile | `rustup component add rustfmt` |
+| Stellar CLI | **30.0.1** | `curl -L -o stellar.tar.gz https://github.com/stellar/stellar-cli/releases/download/v30.0.1/stellar-cli-30.0.1-x86_64-unknown-linux-gnu.tar.gz && tar xzf stellar.tar.gz && mv stellar ~/.cargo/bin/stellar` (Linux x86_64; other platforms: https://developers.stellar.org/docs/tools/cli) |
+
+Make sure `~/.cargo/bin` is on PATH:
 
 ```sh
 export PATH="$HOME/.cargo/bin:$PATH"
 ```
+
+### Environment variables
+
+No secrets are needed to *run* the demo from a fresh clone — the demo
+generates fresh testnet identities itself (see "One demo command").
+The variables below are for pointing the client at an existing
+deployment, or for the OZ Channels facilitator (which needs a key).
+Copy `.env.example` to `.env` to set them; `.env` is gitignored and
+must never be committed.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `STELLAR_RPC_URL` | `https://soroban-testnet.stellar.org` | Soroban RPC endpoint |
+| `STELLAR_NETWORK_PASSPHRASE` | `Test SDF Network ; September 2015` | Testnet passphrase |
+| `HORIZON_URL` | `https://horizon-testnet.stellar.org` | Horizon endpoint |
+| `FRIENDBOT_URL` | `https://friendbot.stellar.org` | Testnet XLM faucet |
+| `USDC_ISSUER` | `GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5` | Testnet USDC issuer |
+| `USDC_CONTRACT` | `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA` | Testnet USDC SAC |
+| `USDC_DECIMALS` | `7` | Testnet USDC decimals |
+| `REIN_ACCOUNT_CONTRACT_ID` | from `scripts/.deploy-state.json` | Smart account contract |
+| `REIN_POLICY_CONTRACT_ID` | from deploy state | rein-policy contract |
+| `SPENDING_LIMIT_POLICY_CONTRACT_ID` | from deploy state | spending-limit policy contract |
+| `REIN_AGENT_RULE_ID` | from deploy state | Agent rule to pay under |
+| `REIN_X402_RULE_ID` | from deploy state (`x402` block) | x402 rule to pay under |
+| `REIN_POLICY_V2_CONTRACT_ID` | from deploy state | rein-policy v2 (x402) contract |
+| `REIN_MERCHANT` | derived from deploy identities | Demo merchant public key |
+| `AGENT_SECRET_KEY` / `OWNER_SECRET_KEY` | from `scripts/.deploy-identities.json` | **Testnet only.** The agent key is untrusted by design; never print or commit either key. |
+| `REIN_FACILITATOR_URL` | `https://testnet.agentsmith.xyz/facilitator` | x402 facilitator for the merchant |
+| `REIN_FACILITATOR_API_KEY` | — (none needed for AgentSmith) | Throwaway testnet key for OZ Channels, from https://channels.openzeppelin.com/testnet/gen |
+| `PORT` | `3000` | Merchant demo port |
+| `E2E_RESULTS_FILE` | `/tmp/x402-probe/e2e-results.json` | Where the e2e demo writes its evidence JSON |
+| `NODE_USE_ENV_PROXY` | — | Set to `1` when running Node against the facilitators: Node's `fetch` bypasses proxy env vars otherwise (found in Phase 3 — the first probe died on `HeadersTimeoutError` for exactly this reason) |
+
+### Install
 
 Install the JavaScript dependencies **once, at the repo root** (the
 repo is an npm workspaces monorepo — `agent`, `scripts`, `merchant`,
@@ -244,7 +322,8 @@ cd contracts && stellar contract build
 ### Test
 
 ```sh
-cd contracts && cargo test
+cd contracts && cargo test        # 76 unit tests green
+cd ../agent && npm test            # 23 unit tests (offline)
 ```
 
 Runs all contract unit tests — 76 tests green (rein-policy 45,
@@ -254,32 +333,80 @@ accounting, concurrent payments racing the budget, window rollover,
 integer overflow, TTL handling, no-event-on-payment-path, history
 capacity). See `contracts/rein-policy/src/test.rs`.
 
+Lint/format (whatever is configured — there is no JS formatter
+configured in this repo; the checks are `node --check` per workspace
+and `cargo fmt` for Rust):
+
+```sh
+cd agent && npm run check          # node --check on every agent source file
+cd ../merchant && npm run check
+cd ../facilitator && npm run check
+cd ../contracts && cargo fmt --check   # run from inside contracts/ (the root Cargo.toml is a virtual manifest)
+```
+
 ### Deploy (testnet)
 
 ```sh
-node scripts/deploy.mjs
+node scripts/deploy.mjs            # full deploy (fund + upload + deploy + wire)
+node scripts/deploy.mjs --skip-fund
+node scripts/fund-account.mjs 10   # fund the account with 10 testnet USDC via the DEX
+node scripts/add-x402-rule.mjs     # add the x402 rule (rein-policy v2 only)
 ```
 
-Deploys `rein-policy`, `spending-limit-policy`, and `rein-account` to
-testnet, wires the agent rule, and verifies the policy data by reading it
-back. Deploy state (contract IDs, tx hashes) is recorded in the
-gitignored `scripts/.deploy-state.json`; `node scripts/write-deployments.mjs`
-renders `docs/DEPLOYMENTS.md` from it. The Stellar CLI cannot reach testnet
-RPC from this VM, so deployment goes through this Node script
-(`@stellar/stellar-sdk` 17.4.0). See `docs/DEPLOYMENTS.md` for the deployed IDs.
+`deploy.mjs` creates fresh testnet identities (or reuses them), funds
+each via Friendbot (10,000 XLM), uploads the three wasms, deploys
+rein-policy, spending-limit-policy, and rein-account, wires the agent
+rule, and verifies the policy data by reading it back. Deploy state
+(contract IDs, tx hashes) is recorded in the gitignored
+`scripts/.deploy-state.json`; `node scripts/write-deployments.mjs`
+renders the Phase 1 section of `docs/DEPLOYMENTS.md` from it. The
+Stellar CLI cannot reach testnet RPC from this VM, so deployment goes
+through this Node script (`@stellar/stellar-sdk` 17.4.0). See
+`docs/DEPLOYMENTS.md` for the deployed IDs. Re-running resumes from
+state; delete `.deploy-state.json` to redeploy from scratch.
 
-### Demo (one command — Phase 2+)
+### One demo command
 
 ```sh
 ./scripts/demo.sh
 ```
 
-Runs `agent/demo.mjs`: one approved payment, one over-cap denial, one
-unknown-merchant denial. Each run spends 0.5 USDC of the daily budget.
-Note: after the Phase 2 live run the main rule's budget is exhausted
-(10/10 USDC) until the rolling window moves (~Dec 11), so the demo's
-approved payment will be denied until then — that is the budget
-working, not a demo bug. See `docs/PHASE2.md`.
+This is **the** demo — one command, from a fresh clone, with no manual
+steps hidden. It runs, in order:
+
+1. Prerequisite checks (Node >= 22, npm, cargo, Stellar CLI).
+2. `npm install` at the repo root.
+3. `stellar contract build` (only if the wasms are missing).
+4. **Bootstrap** (only when `scripts/.deploy-state.json` does not
+   exist): `deploy.mjs` (fresh identities + deploy + main agent rule),
+   `fund-account.mjs 10` (10 testnet USDC via the DEX),
+   `add-x402-rule.mjs` (x402 rule, rein-policy v2 only).
+5. **Phase 2 direct payments** — `agent/demo.mjs`: approved 0.5 USDC
+   payment (real tx hash), over-cap 2 USDC denial, unknown-merchant
+   denial.
+6. **Phase 3 x402 end-to-end** — starts the merchant on
+   `http://localhost:3000`, runs `scripts/e2e-x402.mjs`: free route 200,
+   premium without payment 402, premium paid 0.50 USDC via
+   `fetchWithX402` (200 + `PAYMENT-RESPONSE` with the settle tx hash),
+   VIP 2 USDC denied (over the 1 USDC cap, no tx hash); then stops the
+   merchant.
+7. Prints an evidence summary (contract IDs, settle tx hash, denial
+   shape) and exits 0 only if every part that ran passed.
+
+**What it spends:** 1.00 testnet USDC per full run (0.5 direct + 0.5
+x402). Each rule has its own 10 USDC rolling daily budget, so ~20 full
+runs fit in a fresh deployment before the rolling window must move.
+
+**When a budget is exhausted** the demo says so and adapts honestly
+instead of faking a payment: the Phase 2 part is skipped with a note
+(the budget working is the point), and for the x402 part a fresh x402
+rule is created once (`add-x402-rule.mjs --force`). Flags:
+`--skip-bootstrap`, `--skip-phase2`, `--fresh-x402-rule`.
+
+**Verified from a clean clone:** see `docs/PHASE4.md` — the demo was
+run from a pristine directory with a fresh HOME and fresh caches,
+following only this README, and passed end to end (fresh identities,
+fresh deployment, fresh funding, fresh x402 rule).
 
 ### Agent client (Phase 2)
 
@@ -293,7 +420,7 @@ cd agent && npm test   # 23 unit tests (offline)
 
 Full docs: `agent/README.md`. Live A–G evidence: `docs/PHASE2.md`.
 
-### x402 merchant demo (Phase 3)
+### x402 merchant demo (Phase 3, manual)
 
 ```sh
 # Terminal 1 — the merchant (defaults to the AgentSmith testnet
@@ -304,7 +431,7 @@ NODE_USE_ENV_PROXY=1 node merchant/src/server.mjs
 # Terminal 2 — the end-to-end run: free route (200), premium without
 # payment (402), premium paid via fetchWithX402 (200 + settle tx),
 # VIP over the 1 USDC cap (denied, no tx hash). Spends 0.50 USDC
-# from x402 rule 5's budget.
+# from the x402 rule's budget.
 NODE_USE_ENV_PROXY=1 node scripts/e2e-x402.mjs http://localhost:3000
 ```
 
@@ -327,19 +454,45 @@ facilitator/src/server.mjs` and point the merchant at
 | F | After revoke (agent rule/signer/policy removed) | Rejected (authorization fails) | Second rule (id 3) revoked; payment after revoke rejected; main rule id 2 intact |
 | G | Agent tries to change policy | Rejected (cannot authorize account management) | Rejected, `Error(Auth, InvalidAction)`; cap still 1 USDC |
 
+The x402 end-to-end (Phase 3) re-proves A and C through the merchant:
+premium 0.50 USDC paid, tx
+`23e735a999bb05666c3ea062b3ecc43d2fcfb90d8c0481639f7a811e7f7dd8d0`
+(ledger 6179719); VIP 2.00 USDC denied with no tx hash. The Phase 4
+demo run settled another premium payment, tx
+`03dcf994ac0b63554a86c230f4ef5a5ebf24cee82797e6abbafc66bdb81711a5`
+(ledger 6180008).
+
 See `docs/PHASE2.md` for the full evidence table and the honest note
 on denial attribution: the live error text is generic, so the specific
 policy is attributed by construction and proven by the unit tests.
 
-## Threat model (short — full version in `docs/ARCHITECTURE.md`)
+## Deployed contracts & sample transactions (Stellar testnet)
 
-Protects against: a prompt-injected / buggy / malicious agent draining
-more than the daily budget; the agent paying unknown merchants or in
-unapproved assets; the agent raising its own limits; replayed
-authorizations (host nonce + expiry + account-bound digest).
-Does **not** protect against: a compromised owner key (the owner is the
-trust root); an allowlisted merchant turning malicious (remove it — the
-owner can, instantly); bugs in unaudited kit code or the network itself.
+All IDs and hashes below are real and verifiable in Stellar Lab /
+Horizon. Full record: `docs/DEPLOYMENTS.md`.
+
+| Contract | Contract ID |
+|---|---|
+| `rein-account` (OZ smart account) | `CBSI23FBHGMJASQHFQCFBPEOJTNUMGPXQR6WTXWY63BZZ7VSJH362AYP` |
+| `rein-policy` v1 (per-tx cap + merchant allowlist) | `CCH6TG4JIZ2D5JZLJYH3QABRDBXN36ZZWR4BDDWVQ3GWUDD24CPHXKJX` |
+| `rein-policy` v2 (v1 + rolling daily budget, no event on the payment path) | `CBZ4SJU7K6ZJ64GJTIU4MWWSU55YHC5CEPPDXHEIZZQ6VV5U2KU6GDHY` |
+| `spending-limit-policy` (OZ native `spending_limit`) | `CCRZ7MFWYVYD3GWFBIIKXBH4PJQXCGGMXAJ3FSFMVTFOVBRNGJFUITY7` |
+
+| Sample transaction | Hash | Ledger |
+|---|---|---|
+| Phase 1 smoke test: approved 0.5 USDC | `fc584c85a725013482c654006fd6e2fa3440095b1a588bfe91bbf724515dbb4b` | 6178609 |
+| Phase 2 A: approved 0.5 USDC via the agent client | `5b01dd0f128cd57322434b48f70af5967cbc5f1c73f98b6b44b080aee6387418` | 6178946 |
+| Phase 3: OZ Channels `/settle` a smart-account payment | `e0c7642786490a509597bc75a8fec607e18847bf6224e76855ddc3d4f34a45e6` | 6179663 |
+| Phase 3: AgentSmith `/settle` a smart-account payment | `fe1f31310e5f486d2cce28f37b05cb22731a0c00b607bbaab6baebea6290795f` | 6179661 |
+| Phase 3 e2e: premium 0.50 USDC paid via `fetchWithX402` | `23e735a999bb05666c3ea062b3ecc43d2fcfb90d8c0481639f7a811e7f7dd8d0` | 6179719 |
+| Phase 4 demo: premium 0.50 USDC paid via `./scripts/demo.sh` | `03dcf994ac0b63554a86c230f4ef5a5ebf24cee82797e6abbafc66bdb81711a5` | 6180008 |
+
+Demo wiring (live deployment): owner `GA67ZBL6KLSPMZMOQBKMXGIELNXIJBIY7N3EKQIHJTAEBNCKE4FBKFMM`
+(Default rule id 0), agent
+`GDRZUB7GWB7AHQKS4NUQFIVSUSCOJLQIQMD2BZJ7BGQ6HRPESAKWQUB6`
+(main rule id 2, cap 1 USDC, budget 10 USDC / 17,280 ledgers;
+x402 rule id 5, rein-policy v2 only), merchant
+`GBOZXOVEABPNOWARUIQNSZXIVOW4KPXJM442LZ5PEJKXBVV4YR5KHVM7`.
 
 ## License
 
@@ -361,8 +514,11 @@ contracts/          Soroban workspace (Rust, SDK 28 + stellar-accounts 0.8.0)
 agent/              Agent client (Phase 2) + x402 client (Phase 3: x402.mjs)
 merchant/           Merchant demo API (Phase 3: x402 paywall, /api/premium + /api/vip)
 facilitator/        Self-hosted x402 facilitator, raised fee ceiling (Phase 3 fallback)
-web/                Dashboard (Phase 5)
-scripts/            deploy.mjs, smart-account-auth.mjs, fund-account.mjs,
-                  smoke-test.mjs, write-deployments.mjs, e2e-x402.mjs (demo.sh: Phase 2+)
-docs/               ARCHITECTURE.md, RESEARCH.md, DEPLOYMENTS.md, PHASE2.md, PHASE3.md
+web/                Dashboard (Phase 5 — not yet created)
+scripts/            deploy.mjs, deploy-rein-policy-v2.mjs, add-x402-rule.mjs,
+                    demo-headroom.mjs, demo.sh (one-command demo),
+                    smart-account-auth.mjs, fund-account.mjs,
+                    smoke-test.mjs, write-deployments.mjs, e2e-x402.mjs
+docs/               ARCHITECTURE.md, RESEARCH.md, DEPLOYMENTS.md,
+                    PHASE2.md, PHASE3.md, PHASE4.md
 ```

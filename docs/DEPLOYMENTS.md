@@ -222,3 +222,20 @@ merchant **13 USDC**, cap 1 USDC, budget 10 USDC / 17,280 ledgers,
 **cached_total_spent 2.5 USDC** (5 × 0.5 USDC: 2 probe settles + 3
 e2e premiums), 5 history entries, 4 context rules. Full record:
 `docs/PHASE3.md`.
+
+## Phase 4 — one-command demo run (2026-12-11)
+
+`./scripts/demo.sh` run in the live repo (commit `a894c5d`):
+Phase 2 skipped honestly — main rule 2 budget exhausted (spent 10/10
+USDC, headroom 0). Phase 3 x402 e2e passed: free 200, premium 402,
+premium paid 0.50 USDC → 200 with `PAYMENT-RESPONSE` settle tx
+`03dcf994ac0b63554a86c230f4ef5a5ebf24cee82797e6abbafc66bdb81711a5`
+(verified on Horizon: successful, ledger 6180008, source =
+AgentSmith relayer `GDCXH5IULFUP…`); VIP 2.00 USDC denied — 402,
+stage `build-failed`, `Error(Auth, InvalidAction)`, no tx hash.
+
+Live state after the run (read 2026-12-11 ~01:00 WIB, ledger
+6180070): account **36.5 USDC**, merchant **13.5 USDC**; rule 2 spent
+10/10 (exhausted until the rolling window moves); rule 5 spent
+**3.0/10 USDC** (headroom 7 USDC — ~14 more premium demo runs).
+Full record: `docs/PHASE4.md`.
