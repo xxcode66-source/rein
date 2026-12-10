@@ -171,3 +171,54 @@ USDC moved; evidence `/tmp/x402-probe/rule5-fee.json`):
 - Blocker (2) is **still open**: 595,398 >> the 50,000 default ceiling.
   The fee must come down (or be sponsored/negotiated) before a hosted
   facilitator can settle — that is the remaining Phase 3 work.
+
+## Phase 3 — hosted facilitators settle (2026-12-10)
+
+Blocker (2) is **RESOLVED**: the re-probe against rule 5
+(`/tmp/x402-probe/probe.mjs` v3, `/tmp/x402-probe/settle-probe.mjs`;
+results `probe-results-rule5.json`, `settle-results.json`) proves
+**OZ Channels testnet and AgentSmith both verify AND settle** a REIN
+smart-account payment. x402.org cannot (50,000-stroop ceiling).
+
+- OZ `/verify`: `isValid: true`. `/settle`: `success: true`, tx
+  `e0c7642786490a509597bc75a8fec607e18847bf6224e76855ddc3d4f34a45e6`
+  (ledger 6179663, successful, source = OZ relayer
+  `GAZTH33SGIMLIGPQNIVRJMDREM2RKSYCTC6ZJS6MZ2IGJU3GEA7MFJ3Z`).
+  (One transient `/settle` call in the v3 probe returned the plugin's
+  info page instead of a settlement; the dedicated settle probe with a
+  fresh tx settled fine — a gateway hiccup, not a broken endpoint.)
+- AgentSmith `/verify`: `isValid: true`. `/settle`: `success: true`,
+  tx `fe1f31310e5f486d2cce28f37b05cb22731a0c00b607bbaab6baebea6290795f`
+  (ledger 6179661, successful, source = AgentSmith relayer
+  `GDKL53MQP6ZURHPAGENBAY7ZZVQCMLBQUKOW3MC33UPG3BXDT7COW3SC`).
+- x402.org `/verify`: `isValid: false`,
+  `invalid_exact_stellar_payload_fee_exceeds_maximum`: "simulation-derived
+  fee **596,486** stroops exceeds ceiling **50,000** stroops".
+
+Fee anatomy (simulate-only measurements): rule 5 cold (first touch
+after idle) minResourceFee **595,298–596,633** stroops — mostly
+TTL-extension rent; warm (seconds later) **116,680** stroops. Both
+above the 50,000 default ceiling, so x402.org cannot settle even warm
+payments. OZ and AgentSmith run higher ceilings.
+
+End-to-end merchant demo (AgentSmith facilitator, merchant
+`http://localhost:3000`, `scripts/e2e-x402.mjs`; log
+`/tmp/x402-probe/e2e-run-3.log`): free route 200; premium without
+payment 402 + PAYMENT-REQUIRED; premium paid 0.50 USDC → 200 with
+`PAYMENT-RESPONSE {success: true, transaction:
+23e735a999bb05666c3ea062b3ecc43d2fcfb90d8c0481639f7a811e7f7dd8d0}`
+(tx successful, ledger 6179719, source = AgentSmith relayer
+`GCQBPTX3KTB2YJUBE5B7G52X745CDTMOMR5VBMN2DIM7CRCYBUL6AVCB`);
+VIP 2.00 USDC (over the 1 USDC cap) denied — 402, stage
+`build-failed`, `re-simulation failed: HostError: Error(Auth,
+InvalidAction)`, **no transaction hash**. Two earlier e2e runs also
+settled: `ee8c25d54f79204419fc2f93bfec60b7abeec03a76d15a7850777c63eaa264cc`
+(ledger 6179694) and
+`eca03f0719538a022ae111765d3c6570b54227046455b231cfaf4bfcbdb8a0f7`
+(ledger 6179701), both successful.
+
+Rule 5 state after Phase 3 (live read): account **37 USDC**,
+merchant **13 USDC**, cap 1 USDC, budget 10 USDC / 17,280 ledgers,
+**cached_total_spent 2.5 USDC** (5 × 0.5 USDC: 2 probe settles + 3
+e2e premiums), 5 history entries, 4 context rules. Full record:
+`docs/PHASE3.md`.

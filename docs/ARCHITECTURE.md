@@ -24,9 +24,15 @@ Owner (passkey / Delegated key)
             │   — headless via Smart Account Kit signAuthEntryWithSigners (Phase 2)
             ├─ Policy 1 (native, deployed as spending-limit-policy):
             │   spending_limit { spending_limit: daily budget,
-            │                    period_ledgers: 17280 } — ROLLING 24h window
-            └─ Policy 2 (custom, deployed as rein-policy):
+            │                    period_ledgers: 17280 } — ROLLING 24h window.
+            │   Main rule only: it emits `spending_limit_enforced` in
+            │   `enforce`, so it must stay off x402 rules (facilitators
+            │   reject non-transfer events).
+            └─ Policy 2 (custom, deployed as rein-policy v2):
                 per-tx cap + merchant allowlist + asset check
+                + rolling daily budget (v2 carries its own
+                spending_limit/period_ledgers/history — the x402
+                rule attaches ONLY this policy, no native one)
 ```
 
 ## Enforcement point (verified in Phase 0)

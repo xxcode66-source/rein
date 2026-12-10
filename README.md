@@ -54,8 +54,9 @@ v2 emits no event in `enforce`, and the x402 rule (id 5) attaches only
 rein-policy v2. The single-policy simulation then contains only the
 token's own `transfer` event, with minResourceFee 595,298 stroops (down
 from 712,974 with two policies). The fee is still far above the 50,000
-default ceiling — that is the remaining Phase 3 blocker; see
-`docs/DEPLOYMENTS.md` ("rein-policy v2 + x402 rule 5").
+default ceiling — which is why x402.org cannot settle REIN payments —
+but OZ Channels and AgentSmith run higher ceilings and both settled live
+on 2026-12-10 (see `docs/PHASE3.md`).
 
 ## Architecture
 
@@ -83,7 +84,7 @@ dashboard records denials from facilitator/server responses).
 | Phase 0 — Research | Done (`docs/RESEARCH.md`) |
 | Phase 1 — Policy contract + tests + testnet deploy | **Done 2026-12-10**: contracts + 76 tests green + WASM built; deployed to testnet (account `CBSI23FBHGMJASQHFQCFBPEOJTNUMGPXQR6WTXWY63BZZ7VSJH362AYP`), funded with 50 USDC, live smoke test passed (approved 0.5 USDC payment + over-cap and unknown-merchant rejections). See `docs/DEPLOYMENTS.md`. Note: the Stellar CLI cannot reach testnet RPC from this VM, so deploy/smoke test go through the Node scripts (`@stellar/stellar-sdk` 17.4.0). |
 | Phase 2 — Agent payments via CLI/script | **Done 2026-12-10**: reusable agent client in `agent/` (CLI + module, 16 unit tests); behaviors A–G demonstrated live on testnet through the client (approved 0.5 USDC tx `5b01dd0f...`, over-cap / unknown-merchant / disallowed-asset / over-budget / post-revoke / self-modification all rejected; budget drained to 10/10 USDC, account 39.5 USDC). One real bug found and fixed: two copies of the JS SDK broke auth — repo is now npm workspaces with a single hoisted SDK 17.4.0. See `docs/PHASE2.md`. Gate 2: **PASS**, no scope cut. |
-| Phase 3 — Merchant demo + x402 | In progress: facilitator probe 2026-12-10 proved no hosted facilitator can settle yet (event + fee blockers). Event blocker fixed by rein-policy v2 + x402 rule 5 (single-policy simulation: only the `transfer` event, minResourceFee 595,298). Fee blocker open: 595,398 vs the 50,000 default ceiling. See `docs/DEPLOYMENTS.md`. |
+| Phase 3 — Merchant demo + x402 | **Done 2026-12-10**: facilitator probe (rule 5) — OZ Channels and AgentSmith both `/verify` AND `/settle` a REIN smart-account payment live (OZ tx `e0c7642786490a509597bc75a8fec607e18847bf6224e76855ddc3d4f34a45e6`, AgentSmith tx `fe1f31310e5f486d2cce28f37b05cb22731a0c00b607bbaab6baebea6290795f`); x402.org cannot (fee ceiling 50,000 stroops vs REIN's ~596k cold / ~117k warm). Merchant demo API in `merchant/` + agent x402 client (`agent/src/x402.mjs`, 23 unit tests) + self-hosted facilitator fallback (`facilitator/`, raised 1,000,000-stroop ceiling). End-to-end live: agent pays 0.50 USDC for `/api/premium` via AgentSmith (tx `23e735a999bb05666c3ea062b3ecc43d2fcfb90d8c0481639f7a811e7f7dd8d0`); over-cap `/api/vip` (2 USDC) denied with no tx hash. See `docs/PHASE3.md`. |
 | Phase 4 — Docs + one-command demo | Partial (README/AGENTS.md exist; demo script is Phase 2+) |
 | Phase 5 — Dashboard | Not started |
 | Phase 6 — Polish + submit | Not started (submit Dec 27–28) |
@@ -217,10 +218,10 @@ export PATH="$HOME/.cargo/bin:$PATH"
 ```
 
 Install the JavaScript dependencies **once, at the repo root** (the
-repo is an npm workspaces monorepo — `agent` + `scripts` — and
-`@stellar/stellar-sdk` 17.4.0 is hoisted once to the root
-`node_modules`). Never install the SDK inside a subdirectory: two
-copies of the SDK break smart-account auth (js-xdr objects from one
+repo is an npm workspaces monorepo — `agent`, `scripts`, `merchant`,
+`facilitator` — and `@stellar/stellar-sdk` 17.4.0 is hoisted once to
+the root `node_modules`). Never install the SDK inside a subdirectory:
+two copies of the SDK break smart-account auth (js-xdr objects from one
 copy fail the other copy's type checks — found and proven in Phase 2,
 see `docs/PHASE2.md`).
 
@@ -287,10 +288,32 @@ node agent/src/cli.mjs status
 node agent/src/cli.mjs pay --to <G-address> --amount 0.5
 node agent/src/cli.mjs pay --to <G-address> --amount 0.5 --json
 node agent/src/cli.mjs prepare-stranger
-cd agent && npm test   # 16 unit tests (offline)
+cd agent && npm test   # 23 unit tests (offline)
 ```
 
 Full docs: `agent/README.md`. Live A–G evidence: `docs/PHASE2.md`.
+
+### x402 merchant demo (Phase 3)
+
+```sh
+# Terminal 1 — the merchant (defaults to the AgentSmith testnet
+# facilitator, no key needed; see merchant/src/server.mjs for the OZ
+# Channels option and the self-hosted fallback).
+NODE_USE_ENV_PROXY=1 node merchant/src/server.mjs
+
+# Terminal 2 — the end-to-end run: free route (200), premium without
+# payment (402), premium paid via fetchWithX402 (200 + settle tx),
+# VIP over the 1 USDC cap (denied, no tx hash). Spends 0.50 USDC
+# from x402 rule 5's budget.
+NODE_USE_ENV_PROXY=1 node scripts/e2e-x402.mjs http://localhost:3000
+```
+
+Live evidence: `docs/PHASE3.md`. The self-hosted facilitator
+(`facilitator/`, raised 1,000,000-stroop fee ceiling) is the fallback
+if the hosted facilitators are unreachable: start it with
+`REIN_FACILITATOR_SECRET=<throwaway testnet key> PORT=4100 node
+facilitator/src/server.mjs` and point the merchant at
+`REIN_FACILITATOR_URL=http://localhost:4100`.
 
 ## Behavior matrix (each has a test AND, from Phase 2, a testnet demo)
 
@@ -335,10 +358,11 @@ contracts/          Soroban workspace (Rust, SDK 28 + stellar-accounts 0.8.0)
   rein-policy/      Custom Policy: per-tx cap + merchant allowlist + asset check + rolling daily budget; NO event on the payment path (see README)
   rein-account/     Thin OZ smart-account contract (Default rule, __check_auth)
   spending-limit-policy/  Thin wrapper around OZ native spending_limit policy
-agent/              Agent client (Phase 2)
-merchant/           Merchant demo API (Phase 3)
+agent/              Agent client (Phase 2) + x402 client (Phase 3: x402.mjs)
+merchant/           Merchant demo API (Phase 3: x402 paywall, /api/premium + /api/vip)
+facilitator/        Self-hosted x402 facilitator, raised fee ceiling (Phase 3 fallback)
 web/                Dashboard (Phase 5)
 scripts/            deploy.mjs, smart-account-auth.mjs, fund-account.mjs,
-                  smoke-test.mjs, write-deployments.mjs (demo.sh: Phase 2+)
-docs/               ARCHITECTURE.md, RESEARCH.md, DEPLOYMENTS.md
+                  smoke-test.mjs, write-deployments.mjs, e2e-x402.mjs (demo.sh: Phase 2+)
+docs/               ARCHITECTURE.md, RESEARCH.md, DEPLOYMENTS.md, PHASE2.md, PHASE3.md
 ```
