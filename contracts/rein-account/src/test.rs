@@ -164,7 +164,10 @@ impl E2E {
         signers.set(Signer::Delegated(signer.clone()), Bytes::new(&self.e));
         let mut rule_ids = Vec::new(&self.e);
         rule_ids.push_back(rule_id);
-        let payload = AuthPayload { signers, context_rule_ids: rule_ids };
+        let payload = AuthPayload {
+            signers,
+            context_rule_ids: rule_ids,
+        };
         let mut contexts = Vec::new(&self.e);
         contexts.push_back(context.clone());
         let payload_hash = BytesN::from_array(&self.e, &[0u8; 32]);
@@ -189,7 +192,10 @@ fn constructor_creates_owner_default_rule() {
     e.mock_all_auths();
     let owner = Address::generate(&e);
     let empty_policies: Map<Address, Val> = Map::new(&e);
-    let account_id = e.register(ReinAccountContract, (owner_signers(&e, &owner), empty_policies));
+    let account_id = e.register(
+        ReinAccountContract,
+        (owner_signers(&e, &owner), empty_policies),
+    );
     let client = ReinAccountContractClient::new(&e, &account_id);
     assert_eq!(client.get_context_rules_count(), 1);
     let rule = client.get_context_rule(&0);
@@ -205,7 +211,10 @@ fn add_agent_rule_gets_next_id() {
     assert_eq!(f.agent_rule_id, 1);
     assert_eq!(f.account_client().get_context_rules_count(), 2);
     let rule = f.account_client().get_context_rule(&1);
-    assert!(matches!(rule.context_type, ContextRuleType::CallContract(_)));
+    assert!(matches!(
+        rule.context_type,
+        ContextRuleType::CallContract(_)
+    ));
     assert_eq!(rule.signers.len(), 1);
     assert_eq!(rule.policies.len(), 2);
 }
@@ -229,7 +238,10 @@ fn batch_add_signer_requires_auth() {
     let e = Env::default();
     let owner = Address::generate(&e);
     let empty_policies: Map<Address, Val> = Map::new(&e);
-    let account_id = e.register(ReinAccountContract, (owner_signers(&e, &owner), empty_policies));
+    let account_id = e.register(
+        ReinAccountContract,
+        (owner_signers(&e, &owner), empty_policies),
+    );
     let client = ReinAccountContractClient::new(&e, &account_id);
     let extra = Address::generate(&e);
     let mut new_signers = Vec::new(&e);
@@ -247,7 +259,10 @@ fn upgrade_requires_auth() {
     let e = Env::default();
     let owner = Address::generate(&e);
     let empty_policies: Map<Address, Val> = Map::new(&e);
-    let account_id = e.register(ReinAccountContract, (owner_signers(&e, &owner), empty_policies));
+    let account_id = e.register(
+        ReinAccountContract,
+        (owner_signers(&e, &owner), empty_policies),
+    );
     let client = ReinAccountContractClient::new(&e, &account_id);
     let hash = BytesN::from_array(&e, &[1u8; 32]);
     client.upgrade(&hash, &owner);
@@ -263,7 +278,9 @@ fn check_auth_approved_payment_succeeds() {
     let res = f.check_auth(&f.agent.clone(), f.agent_rule_id, &ctx);
     assert_eq!(res, Ok(()));
     // And the spend was actually recorded against the daily budget.
-    let data = f.spend_client().get_spending_limit_data(&f.agent_rule_id, &f.account);
+    let data = f
+        .spend_client()
+        .get_spending_limit_data(&f.agent_rule_id, &f.account);
     assert_eq!(data.cached_total_spent, 500_000);
 }
 
@@ -275,7 +292,10 @@ fn check_auth_unknown_merchant_rejected() {
     let stranger = Address::generate(&f.e);
     let ctx = f.transfer(&stranger, 500_000);
     let res = f.check_auth(&f.agent.clone(), f.agent_rule_id, &ctx);
-    assert!(res.is_err(), "payment to unknown merchant must fail: {res:?}");
+    assert!(
+        res.is_err(),
+        "payment to unknown merchant must fail: {res:?}"
+    );
 }
 
 #[test]
@@ -297,7 +317,10 @@ fn check_auth_over_budget_rejected() {
     let f = e2e_fixture();
     for _ in 0..10 {
         let ctx = f.transfer(&f.merchant.clone(), PER_TX_CAP);
-        assert_eq!(f.check_auth(&f.agent.clone(), f.agent_rule_id, &ctx), Ok(()));
+        assert_eq!(
+            f.check_auth(&f.agent.clone(), f.agent_rule_id, &ctx),
+            Ok(())
+        );
     }
     let ctx = f.transfer(&f.merchant.clone(), 1);
     let res = f.check_auth(&f.agent.clone(), f.agent_rule_id, &ctx);
@@ -311,13 +334,19 @@ fn check_auth_budget_resets_next_window() {
     let f = e2e_fixture();
     for _ in 0..10 {
         let ctx = f.transfer(&f.merchant.clone(), PER_TX_CAP);
-        assert_eq!(f.check_auth(&f.agent.clone(), f.agent_rule_id, &ctx), Ok(()));
+        assert_eq!(
+            f.check_auth(&f.agent.clone(), f.agent_rule_id, &ctx),
+            Ok(())
+        );
     }
     let start = f.e.ledger().sequence();
     f.e.ledger().set_sequence_number(start + PERIOD_LEDGERS);
     for _ in 0..10 {
         let ctx = f.transfer(&f.merchant.clone(), PER_TX_CAP);
-        assert_eq!(f.check_auth(&f.agent.clone(), f.agent_rule_id, &ctx), Ok(()));
+        assert_eq!(
+            f.check_auth(&f.agent.clone(), f.agent_rule_id, &ctx),
+            Ok(())
+        );
     }
 }
 
@@ -338,7 +367,10 @@ fn check_auth_after_revoke_rejected() {
     // now rejected because no rule validates the context.
     let f = e2e_fixture();
     let ctx = f.transfer(&f.merchant.clone(), 500_000);
-    assert_eq!(f.check_auth(&f.agent.clone(), f.agent_rule_id, &ctx), Ok(()));
+    assert_eq!(
+        f.check_auth(&f.agent.clone(), f.agent_rule_id, &ctx),
+        Ok(())
+    );
     f.account_client().remove_context_rule(&f.agent_rule_id);
     let res = f.check_auth(&f.agent.clone(), f.agent_rule_id, &ctx);
     assert!(res.is_err(), "payment after revoke must fail: {res:?}");

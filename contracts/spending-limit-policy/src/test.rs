@@ -91,7 +91,10 @@ macro_rules! fixture {
         let merchant = Address::generate(&e);
         let rule = make_rule(&e, &token);
         e.mock_all_auths();
-        let params = SpendingLimitAccountParams { spending_limit: DAILY_BUDGET, period_ledgers: PERIOD };
+        let params = SpendingLimitAccountParams {
+            spending_limit: DAILY_BUDGET,
+            period_ledgers: PERIOD,
+        };
         client.install(&params, &rule, &account);
         (e, client, account, token, merchant, rule)
     }};
@@ -109,7 +112,10 @@ fn install_success() {
     let token = Address::generate(&e);
     let rule = make_rule(&e, &token);
     e.mock_all_auths();
-    let params = SpendingLimitAccountParams { spending_limit: DAILY_BUDGET, period_ledgers: PERIOD };
+    let params = SpendingLimitAccountParams {
+        spending_limit: DAILY_BUDGET,
+        period_ledgers: PERIOD,
+    };
     client.install(&params, &rule, &account);
     assert_eq!(e.events().all().events().len(), 1);
     let data = client.get_spending_limit_data(&1, &account);
@@ -129,7 +135,10 @@ fn install_rejects_zero_limit() {
     let token = Address::generate(&e);
     let rule = make_rule(&e, &token);
     e.mock_all_auths();
-    let params = SpendingLimitAccountParams { spending_limit: 0, period_ledgers: PERIOD };
+    let params = SpendingLimitAccountParams {
+        spending_limit: 0,
+        period_ledgers: PERIOD,
+    };
     client.install(&params, &rule, &account);
 }
 
@@ -143,7 +152,10 @@ fn install_rejects_zero_period() {
     let token = Address::generate(&e);
     let rule = make_rule(&e, &token);
     e.mock_all_auths();
-    let params = SpendingLimitAccountParams { spending_limit: DAILY_BUDGET, period_ledgers: 0 };
+    let params = SpendingLimitAccountParams {
+        spending_limit: DAILY_BUDGET,
+        period_ledgers: 0,
+    };
     client.install(&params, &rule, &account);
 }
 
@@ -158,7 +170,10 @@ fn install_rejects_default_rule() {
     let mut rule = make_rule(&e, &token);
     rule.context_type = ContextRuleType::Default;
     e.mock_all_auths();
-    let params = SpendingLimitAccountParams { spending_limit: DAILY_BUDGET, period_ledgers: PERIOD };
+    let params = SpendingLimitAccountParams {
+        spending_limit: DAILY_BUDGET,
+        period_ledgers: PERIOD,
+    };
     client.install(&params, &rule, &account);
 }
 
@@ -226,7 +241,10 @@ fn enforce_budget_still_enforced_after_rollover() {
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         client.enforce(&ctx, &signers(&e), &rule, &account);
     }));
-    assert!(res.is_err(), "over-budget transfer in a fresh window must fail");
+    assert!(
+        res.is_err(),
+        "over-budget transfer in a fresh window must fail"
+    );
 }
 
 // ################## EDGE CASES ##################
@@ -336,7 +354,10 @@ fn extreme_values_fail_closed_on_overflow() {
     let merchant = Address::generate(&e);
     let rule = make_rule(&e, &token);
     e.mock_all_auths();
-    let params = SpendingLimitAccountParams { spending_limit: i128::MAX, period_ledgers: PERIOD };
+    let params = SpendingLimitAccountParams {
+        spending_limit: i128::MAX,
+        period_ledgers: PERIOD,
+    };
     client.install(&params, &rule, &account);
     let ctx1 = transfer_context(&e, &token, &account, &merchant, i128::MAX - 5);
     client.enforce(&ctx1, &signers(&e), &rule, &account);

@@ -69,8 +69,8 @@
 #![no_std]
 use soroban_sdk::{
     auth::{Context, ContractContext},
-    contract, contracterror, contractevent, contractimpl, contracttype,
-    panic_with_error, symbol_short, Address, Env, TryFromVal, Vec,
+    contract, contracterror, contractevent, contractimpl, contracttype, panic_with_error,
+    symbol_short, Address, Env, TryFromVal, Vec,
 };
 use stellar_accounts::{
     policies::Policy,
@@ -303,11 +303,7 @@ fn ttl_params(e: &Env) -> (u32, u32) {
 /// # Errors
 /// * [`ReinPolicyError::NotInstalled`] - When no policy is installed for
 ///   the given smart account and context rule.
-pub fn get_policy_data(
-    e: &Env,
-    context_rule_id: u32,
-    smart_account: &Address,
-) -> ReinPolicyData {
+pub fn get_policy_data(e: &Env, context_rule_id: u32, smart_account: &Address) -> ReinPolicyData {
     let key = ReinPolicyStorageKey::AccountContext(smart_account.clone(), context_rule_id);
     e.storage()
         .persistent()
@@ -316,7 +312,9 @@ pub fn get_policy_data(
         // silently expires. Mirrors `get_spending_limit_data` (OZ v0.8.0).
         .inspect(|_| {
             let (threshold, extend_to) = ttl_params(e);
-            e.storage().persistent().extend_ttl(&key, threshold, extend_to);
+            e.storage()
+                .persistent()
+                .extend_ttl(&key, threshold, extend_to);
         })
         .unwrap_or_else(|| panic_with_error!(e, ReinPolicyError::NotInstalled))
 }
@@ -327,7 +325,9 @@ pub fn get_policy_data(
 /// silently expires while the rule is in use.
 fn touch(e: &Env, key: &ReinPolicyStorageKey) {
     let (threshold, extend_to) = ttl_params(e);
-    e.storage().persistent().extend_ttl(key, threshold, extend_to);
+    e.storage()
+        .persistent()
+        .extend_ttl(key, threshold, extend_to);
 }
 
 // ################## CHANGE STATE ##################
@@ -425,7 +425,12 @@ pub fn enforce(
     };
 
     match context {
-        Context::Contract(ContractContext { contract, fn_name, args, .. }) => {
+        Context::Contract(ContractContext {
+            contract,
+            fn_name,
+            args,
+            ..
+        }) => {
             // Only `transfer` calls are governed by this policy. Any other
             // call under a rule carrying this policy is rejected — same
             // fail-closed rule as the native spending_limit policy.
@@ -511,7 +516,10 @@ pub fn enforce(
             // Record the spend in the same ReinPolicyData entry (one entry
             // per (account, rule) — no second storage key that could drift
             // from the cap/allowlist state).
-            let new_entry = SpendingEntry { amount, ledger_sequence: current_ledger };
+            let new_entry = SpendingEntry {
+                amount,
+                ledger_sequence: current_ledger,
+            };
             data.spending_history.push_back(new_entry);
             data.cached_total_spent += amount;
             e.storage().persistent().set(&key, &data);
@@ -627,12 +635,7 @@ pub fn uninstall(e: &Env, context_rule: &ContextRule, smart_account: &Address) {
 /// # Errors
 /// * [`ReinPolicyError::InvalidParams`] - `new_cap <= 0`.
 /// * [`ReinPolicyError::NotInstalled`] - No policy installed.
-pub fn set_per_tx_cap(
-    e: &Env,
-    new_cap: i128,
-    context_rule: &ContextRule,
-    smart_account: &Address,
-) {
+pub fn set_per_tx_cap(e: &Env, new_cap: i128, context_rule: &ContextRule, smart_account: &Address) {
     smart_account.require_auth();
 
     if new_cap <= 0 {
@@ -787,7 +790,13 @@ impl Policy for ReinPolicyContract {
         context_rule: ContextRule,
         smart_account: Address,
     ) {
-        enforce(e, &context, &authenticated_signers, &context_rule, &smart_account)
+        enforce(
+            e,
+            &context,
+            &authenticated_signers,
+            &context_rule,
+            &smart_account,
+        )
     }
 
     /// Install the REIN policy for a smart account. See [`install`].
@@ -814,11 +823,7 @@ impl ReinPolicyContract {
     /// No authorization required (read-only view; it does extend the
     /// entry's TTL, which is a host-level storage operation, not a
     /// state-changing authorization).
-    pub fn get_policy_data(
-        e: Env,
-        context_rule_id: u32,
-        smart_account: Address,
-    ) -> ReinPolicyData {
+    pub fn get_policy_data(e: Env, context_rule_id: u32, smart_account: Address) -> ReinPolicyData {
         get_policy_data(&e, context_rule_id, &smart_account)
     }
 
