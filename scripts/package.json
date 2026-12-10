@@ -1,0 +1,10 @@
+{
+  "name": "rein-deploy-scripts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Phase 1 deploy scripts for REIN (Stellar testnet). Uses @stellar/stellar-sdk pinned exactly to the hackathon pin 17.4.0.",
+  "dependencies": {
+    "@stellar/stellar-sdk": "17.4.0"
+  }
+}
