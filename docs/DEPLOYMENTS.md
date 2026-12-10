@@ -239,3 +239,17 @@ Live state after the run (read 2026-12-11 ~01:00 WIB, ledger
 10/10 (exhausted until the rolling window moves); rule 5 spent
 **3.0/10 USDC** (headroom 7 USDC — ~14 more premium demo runs).
 Full record: `docs/PHASE4.md`.
+
+## Clean-clone deployment (Phase 4 verification, 2026-12-11)
+
+Separate throwaway deployment created by the fresh-clone run
+(`~/.rein-clean/rein`, `docs/PHASE4.md`): account
+`CAQCQNUAGHTW5RIZVRZQI3XUEGCC2LWT5LYBYTSYUS7IWUO4TEQLLCTX`,
+rein-policy (v2 code)
+`CA2NETNMBIX6773VZPXA6V3XPIURAAZMH44SEITOEEC7WR2T7KEFZWYC`,
+spending-limit
+`CBXRVWWRAEEW2FDJAELCH5SUFP5PVDBDK2HGXYMLLYHSFCDFB744F5RB`;
+main agent rule 1, x402 rule 2. Two full demo runs passed end to end
+from a fresh clone (settle txs `5f3b18d9...` ledger 6180462 and
+`528287b9...` ledger 6180470). Not the live deployment above — do not
+confuse the two.
