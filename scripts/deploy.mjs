@@ -151,10 +151,12 @@ function structScVal(entries) {
   return ScVal.scvMap(sorted.map(([k, v]) => new ScMapEntry({ key: sym(k), val: v })));
 }
 
-function reinPolicyParamsScVal(perTxCap, merchants) {
+function reinPolicyParamsScVal(perTxCap, merchants, spendingLimit, periodLedgers) {
   return structScVal([
     ['merchants', ScVal.scvVec(merchants.map(addr))],
     ['per_tx_cap', i128(perTxCap)],
+    ['period_ledgers', ScVal.scvU32(periodLedgers)],
+    ['spending_limit', i128(spendingLimit)],
   ]);
 }
 
@@ -299,7 +301,7 @@ async function main() {
       ...baseOpts,
     });
     const policies = new Map();
-    policies.set(reinPolicyId, reinPolicyParamsScVal(PER_TX_CAP, [merchant.publicKey()]));
+    policies.set(reinPolicyId, reinPolicyParamsScVal(PER_TX_CAP, [merchant.publicKey()], DAILY_BUDGET, PERIOD_LEDGERS));
     policies.set(spendPolicyId, spendingLimitParamsScVal(DAILY_BUDGET, PERIOD_LEDGERS));
     // Account-management calls are authorized by the smart account itself
     // (owner Default rule, Delegated owner signer). The plain SDK Client

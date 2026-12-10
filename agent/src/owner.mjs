@@ -27,10 +27,12 @@ function structScVal(entries) {
   return ScVal.scvMap(sorted.map(([k, v]) => new ScMapEntry({ key: sym(k), val: v })));
 }
 
-function reinPolicyParamsScVal(perTxCap, merchants) {
+function reinPolicyParamsScVal(perTxCap, merchants, spendingLimit, periodLedgers) {
   return structScVal([
     ['merchants', ScVal.scvVec(merchants.map(addr))],
     ['per_tx_cap', i128(perTxCap)],
+    ['period_ledgers', ScVal.scvU32(periodLedgers)],
+    ['spending_limit', i128(spendingLimit)],
   ]);
 }
 
@@ -98,6 +100,11 @@ export class ReinOwner {
    * @param {string[]} [opts.merchants] - allowlist (public keys)
    * @param {bigint} [opts.dailyBudget] - defaults to the main rule's budget
    * @param {number} [opts.periodLedgers] - defaults to 17280
+   * @param {boolean} [opts.attachSpendingLimit] - defaults to true. When
+   *   false, ONLY rein-policy is attached: rein-policy now enforces the
+   *   budget itself, and the native spending_limit policy must stay off
+   *   x402 rules because it emits a `spending_limit_enforced` event
+   *   during enforce, which facilitators reject in simulation.
    * @returns {Promise<{ ruleId: number, hash: string }>}
    */
   async addAgentRule({
@@ -108,11 +115,17 @@ export class ReinOwner {
     merchants,
     dailyBudget = 100_000_000n,
     periodLedgers = 17_280,
+    attachSpendingLimit = true,
   }) {
     const account = await this.accountClient();
     const policies = new Map();
-    policies.set(this.cfg.reinPolicyId, reinPolicyParamsScVal(perTxCap, merchants ?? []));
-    policies.set(this.cfg.spendPolicyId, spendingLimitParamsScVal(dailyBudget, periodLedgers));
+    policies.set(
+      this.cfg.reinPolicyId,
+      reinPolicyParamsScVal(perTxCap, merchants ?? [], dailyBudget, periodLedgers),
+    );
+    if (attachSpendingLimit) {
+      policies.set(this.cfg.spendPolicyId, spendingLimitParamsScVal(dailyBudget, periodLedgers));
+    }
     const assembled = await account.add_context_rule({
       context_type: { tag: 'CallContract', values: [tokenContract] },
       name,
