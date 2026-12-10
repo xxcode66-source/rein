@@ -1,0 +1,46 @@
+# Build artifacts
+target/
+**/target/
+*.wasm
+node_modules/
+dist/
+build/
+out/
+
+# Stellar CLI local state (network configs, local identities)
+.stellar/
+
+# Environment and secrets — NEVER commit these
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+*-keypair.json
+credentials*
+*.secret
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Test / coverage output
+*.profraw
+*.profdata
+lcov.info
+coverage/
+fuzz/corpus/
+fuzz/artifacts/
+test_snapshots/
+
+# Deploy state (testnet identities + tx records) — NEVER commit these.
+# .deploy-identities.json holds real secret keys for the testnet owner,
+# agent and merchant identities that control the deployed contracts.
+scripts/.deploy-identities.json
+scripts/.deploy-state.json
+scripts/.smoke-results.json
+scripts/.fund-results.json
