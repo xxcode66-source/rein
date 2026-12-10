@@ -129,3 +129,36 @@ test('attemptRaiseOwnCap: an accepted change is reported as NOT denied', async (
   assert.equal(res.denied, false);
   assert.equal(res.tx, 'y'.repeat(64));
 });
+
+test('status: trustline-less merchant (SAC Contract #13) degrades to null, not a crash', async () => {
+  // Regression test for the Phase 4 clean-clone run: a fresh deployment's
+  // merchant had no USDC trustline, so the SAC balance() simulation threw
+  // Contract #13 and status() crashed — demo-headroom then exited 1 and
+  // demo.sh misread the crash as "budget exhausted". status() must still
+  // resolve, with the merchant balance null.
+  class StatusAgent extends ReinAgent {
+    async usdcBalance(address) {
+      if (address === MERCHANT) {
+        throw new Error('Transaction simulation failed: "HostError: Error(Contract, #13)"');
+      }
+      return 10_000_000n;
+    }
+    async xlmBalance() { return '9999'; }
+    async spendData() {
+      return { spending_limit: '100000000', period_ledgers: 17280, cached_total_spent: '5000000', spending_history: [] };
+    }
+    async policyData() {
+      return { per_tx_cap: '10000000', merchants: [MERCHANT], spending_limit: '100000000', period_ledgers: 17280, cached_total_spent: '5000000', spending_history: [] };
+    }
+    async getRulesCount() { return 2; }
+    async latestLedger() { return 6180000; }
+  }
+  const agent = new StatusAgent(testConfig());
+  const st = await agent.status();
+  assert.equal(st.merchantUsdc, null);
+  assert.equal(st.merchantUsdcStroops, null);
+  assert.equal(st.accountUsdc, '1');
+  assert.equal(st.cachedTotalSpent, '0.5');
+  assert.equal(st.agentRuleId, 2);
+  assert.equal(st.rulesCount, 2);
+});

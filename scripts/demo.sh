@@ -18,12 +18,19 @@
 #        - node scripts/fund-account.mjs 10 — buys 10 testnet USDC on the
 #          DEX with the owner's XLM and pays it to the smart account
 #          (Friendbot &asset= does NOT deliver USDC to contract
-#          addresses; Circle faucet is manual/captcha).
+#          addresses; Circle faucet is manual/captcha), then creates the
+#          demo merchant's USDC trustline (without it the SAC balance()
+#          traps with Contract #13 and the premium payment cannot credit
+#          the merchant — found by the Phase 4 clean-clone run).
 #        - node scripts/add-x402-rule.mjs — adds the x402 rule (rein-policy
 #          v2 only, cap 1 USDC, budget 10 USDC).
 #   4. Phase 2 direct payments (skipped with --skip-phase2, and skipped
 #      honestly when the main rule's budget has no 0.5 USDC headroom —
-#      that is the budget working, not a demo bug):
+#      that is the budget working, not a demo bug). The headroom check
+#      (scripts/demo-headroom.mjs) exits 0 = headroom, 1 = genuinely
+#      exhausted, 2 = crashed — a crash is reported as FAILED, never as
+#      "exhausted" (a crash was misread as exhausted in the first
+#      clean-clone run; see demo-headroom.mjs).
 #        node agent/demo.mjs — approved 0.5 USDC payment (real tx hash),
 #        over-cap 2 USDC denial, unknown-merchant denial. Spends 0.5 USDC.
 #   5. Phase 3 x402 end-to-end (the core of the demo):
@@ -147,7 +154,9 @@ if [ "$SKIP_PHASE2" -eq 1 ]; then
   note "skipping Phase 2 direct payments (--skip-phase2)"
 else
   note "Phase 2: checking main-rule budget headroom (need 0.5 USDC)..."
-  if node scripts/demo-headroom.mjs 0.5; then
+  node scripts/demo-headroom.mjs 0.5
+  HEADROOM_EXIT=$?
+  if [ "$HEADROOM_EXIT" -eq 0 ]; then
     note "Phase 2: running agent/demo.mjs (approved + over-cap + unknown-merchant)..."
     if node agent/demo.mjs; then
       PART_PHASE2="PASSED"
@@ -155,9 +164,12 @@ else
       PART_PHASE2="FAILED"
       fail "agent/demo.mjs failed — see output above"
     fi
-  else
+  elif [ "$HEADROOM_EXIT" -eq 1 ]; then
     PART_PHASE2="SKIPPED (main-rule budget exhausted — the budget is working, not a demo bug; wait for the rolling window or redeploy)"
     note "Phase 2 skipped: main-rule budget exhausted (see demo-headroom output above)"
+  else
+    PART_PHASE2="FAILED (demo-headroom crashed, exit $HEADROOM_EXIT — not an exhausted budget)"
+    fail "demo-headroom failed unexpectedly — see output above"
   fi
 fi
 
@@ -170,22 +182,39 @@ if [ -z "${X402_RULE_ID:-}" ] || [ -z "${X402_POLICY_ID:-}" ]; then
   fail "could not resolve the x402 rule (run scripts/add-x402-rule.mjs)"
   PART_X402="FAILED (no x402 rule)"
 else
-  if ! REIN_AGENT_RULE_ID="$X402_RULE_ID" REIN_POLICY_CONTRACT_ID="$X402_POLICY_ID" node scripts/demo-headroom.mjs 0.5; then
+  REIN_AGENT_RULE_ID="$X402_RULE_ID" REIN_POLICY_CONTRACT_ID="$X402_POLICY_ID" node scripts/demo-headroom.mjs 0.5
+  HEADROOM_EXIT=$?
+  if [ "$HEADROOM_EXIT" -eq 0 ]; then
+    : # headroom ok — fall through to the merchant/e2e run below
+  elif [ "$HEADROOM_EXIT" -eq 1 ]; then
     note "x402 rule budget exhausted — creating a fresh x402 rule once and retrying..."
     if node scripts/add-x402-rule.mjs --force; then
       read -r X402_RULE_ID X402_POLICY_ID <<EOF || true
 $(resolve_x402)
 EOF
-      if [ -n "${X402_RULE_ID:-}" ] && [ -n "${X402_POLICY_ID:-}" ] && REIN_AGENT_RULE_ID="$X402_RULE_ID" REIN_POLICY_CONTRACT_ID="$X402_POLICY_ID" node scripts/demo-headroom.mjs 0.5; then
-        note "fresh x402 rule has headroom — continuing"
+      if [ -z "${X402_RULE_ID:-}" ] || [ -z "${X402_POLICY_ID:-}" ]; then
+        PART_X402="FAILED (could not resolve the fresh x402 rule)"
+        fail "resolve_x402 returned nothing after --force"
       else
-        PART_X402="FAILED (x402-rule budget exhausted and a fresh rule did not help)"
-        fail "x402 rule budget exhausted; wait for the rolling window (~24h) or redeploy"
+        REIN_AGENT_RULE_ID="$X402_RULE_ID" REIN_POLICY_CONTRACT_ID="$X402_POLICY_ID" node scripts/demo-headroom.mjs 0.5
+        RETRY_EXIT=$?
+        if [ "$RETRY_EXIT" -eq 0 ]; then
+          note "fresh x402 rule has headroom — continuing"
+        elif [ "$RETRY_EXIT" -eq 1 ]; then
+          PART_X402="FAILED (x402-rule budget exhausted and a fresh rule did not help)"
+          fail "x402 rule budget exhausted; wait for the rolling window (~24h) or redeploy"
+        else
+          PART_X402="FAILED (demo-headroom crashed on the fresh rule, exit $RETRY_EXIT — not an exhausted budget)"
+          fail "demo-headroom failed unexpectedly — see output above"
+        fi
       fi
     else
       PART_X402="FAILED (could not create a fresh x402 rule)"
       fail "add-x402-rule.mjs --force failed"
     fi
+  else
+    PART_X402="FAILED (demo-headroom crashed, exit $HEADROOM_EXIT — not an exhausted budget)"
+    fail "demo-headroom failed unexpectedly — see output above"
   fi
   if [ "$PART_X402" = "not run" ]; then
     note "Phase 3: starting merchant on http://localhost:$PORT (AgentSmith facilitator)..."

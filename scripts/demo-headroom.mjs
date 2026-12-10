@@ -7,10 +7,18 @@
 //   (defaults: the main agent rule from scripts/.deploy-state.json).
 //
 // Prints one JSON line: { ruleId, spentUsdc, limitUsdc, headroomUsdc,
-// needUsdc, ok }. Exits 0 when headroom >= need, 1 otherwise. Read-only:
-// it never spends. Callers (scripts/demo.sh) use the exit code to decide
-// whether to run a demo part or skip it with an honest note — a skipped
-// spend is the budget working, not a demo bug.
+// needUsdc, ok }. Exit codes — callers MUST distinguish them:
+//   0  headroom >= need (ok to spend)
+//   1  headroom < need (budget genuinely exhausted; skip honestly)
+//   2  anything else (bad args, RPC failure, status() crash — NOT an
+//      exhausted budget; do not report it as one). An uncaught throw used
+//      to exit 1 here, and demo.sh misread a crash as "budget exhausted"
+//      (found by the Phase 4 clean-clone run: the SAC Contract #13 from a
+//      trustline-less merchant made status() throw, and demo.sh skipped
+//      Phase 2 and burned a fresh x402 rule for nothing).
+// Read-only: it never spends. Callers (scripts/demo.sh) use the exit code
+// to decide whether to run a demo part or skip it with an honest note — a
+// skipped spend is the budget working, not a demo bug.
 //
 // Testnet only.
 import { ReinAgent, loadConfig } from '../agent/src/index.mjs';
@@ -21,8 +29,15 @@ if (!Number.isFinite(needUsdc) || needUsdc <= 0) {
   process.exit(2);
 }
 
-const agent = new ReinAgent(loadConfig());
-const st = await agent.status();
+let st;
+try {
+  const agent = new ReinAgent(loadConfig());
+  st = await agent.status();
+} catch (e) {
+  console.error(`demo-headroom: ERROR: could not read rule status: ${e.message ?? e}`);
+  console.error('demo-headroom: this is NOT an exhausted budget — fix the cause above, do not skip the demo.');
+  process.exit(2);
+}
 const spent = Number(st.cachedTotalSpent);
 const limit = Number(st.spendingLimit);
 const headroom = limit - spent;

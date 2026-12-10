@@ -25,6 +25,7 @@ const amountUsdc = Number(process.argv[2] ?? '50');
 const identities = JSON.parse(fs.readFileSync(path.join(REPO, 'scripts/.deploy-identities.json'), 'utf8'));
 const state = JSON.parse(fs.readFileSync(path.join(REPO, 'scripts/.deploy-state.json'), 'utf8'));
 const owner = StellarSdk.Keypair.fromSecret(identities.owner);
+const merchant = StellarSdk.Keypair.fromSecret(identities.merchant);
 const accountId = state.contracts.account;
 
 const server = new StellarSdk.rpc.Server(RPC_URL, { allowHttp: false });
@@ -40,13 +41,20 @@ async function usdcBalance(address) {
   return BigInt(res.result);
 }
 
-async function submitTx(ops, logPrefix) {
-  const source = await server.getAccount(owner.publicKey());
-  const tx = new StellarSdk.TransactionBuilder(source, { fee: '100', networkPassphrase: NETWORK_PASSPHRASE })
+async function hasUsdcTrustline(publicKey) {
+  const acct = await (await fetch(`${HORIZON_URL}/accounts/${publicKey}`)).json();
+  return (acct.balances ?? []).some(
+    (b) => b.asset_type === 'credit_alphanum4' && b.asset_code === 'USDC' && b.asset_issuer === USDC_ISSUER,
+  );
+}
+
+async function submitTx(ops, logPrefix, source = owner) {
+  const sourceAcct = await server.getAccount(source.publicKey());
+  const tx = new StellarSdk.TransactionBuilder(sourceAcct, { fee: '100', networkPassphrase: NETWORK_PASSPHRASE })
     .addOperation(...ops)
     .setTimeout(180)
     .build();
-  tx.sign(owner);
+  tx.sign(source);
   const sent = await server.sendTransaction(tx);
   if (sent.status !== 'PENDING') throw new Error(`${logPrefix}: send not PENDING: ${JSON.stringify(sent)}`);
   for (let i = 0; i < 30; i++) {
@@ -63,25 +71,46 @@ async function submitTx(ops, logPrefix) {
   throw new Error(`${logPrefix}: not confirmed`);
 }
 
-const before = await usdcBalance(accountId);
-console.log(`account USDC before: ${Number(before) / 1e7} USDC`);
-if (Number(before) / 1e7 >= amountUsdc) {
-  console.log('account already funded enough; nothing to do.');
-  process.exit(0);
-}
-
+// Trustlines first: they are prerequisites for holding/receiving USDC
+// at all, and they must be ensured even when the account is already
+// funded enough (otherwise the early exit below would skip them — the
+// merchant trustline is what a fresh deployment needs most).
 // 1. Trustline (owner) if missing.
-const ownerAcct = await (await fetch(`${HORIZON_URL}/accounts/${owner.publicKey()}`)).json();
-const hasTrustline = (ownerAcct.balances ?? []).some(
-  (b) => b.asset_type === 'credit_alphanum4' && b.asset_code === 'USDC' && b.asset_issuer === USDC_ISSUER,
-);
-if (!hasTrustline) {
+if (!(await hasUsdcTrustline(owner.publicKey()))) {
   await submitTx(
     [StellarSdk.Operation.changeTrust({ asset: USDC, limit: '100000' })],
     'trustline',
   );
 } else {
   console.log('trustline: already present');
+}
+
+// 1b. Trustline (merchant) if missing. The SAC balance()/transfer() for
+//     a classic account requires a trustline to the asset — otherwise
+//     balance() traps with Contract #13 and a transfer cannot credit it
+//     (found by the Phase 4 clean-clone run: a fresh deployment's merchant
+//     had no trustline, so status() crashed with #13 and the demo read the
+//     crash as "budget exhausted"). The merchant is a demo stand-in wallet
+//     whose testnet key we hold, so create its trustline here, in the
+//     funding step the demo bootstrap runs — not only in smoke-test.mjs,
+//     which demo.sh never runs. This runs before the funded-enough early
+//     exit below, so the merchant is trustlined even on a re-fund.
+if (!(await hasUsdcTrustline(merchant.publicKey()))) {
+  console.log('merchant: creating USDC trustline...');
+  await submitTx(
+    [StellarSdk.Operation.changeTrust({ asset: USDC, limit: '100000' })],
+    'merchant trustline',
+    merchant,
+  );
+} else {
+  console.log('merchant trustline: already present');
+}
+
+const before = await usdcBalance(accountId);
+console.log(`account USDC before: ${Number(before) / 1e7} USDC`);
+if (Number(before) / 1e7 >= amountUsdc) {
+  console.log('account already funded enough; nothing to do.');
+  process.exit(0);
 }
 
 // 2. Buy USDC on the DEX. The book's BIDS are the USDC sellers: best bid

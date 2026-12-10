@@ -250,16 +250,23 @@ and the change recorded here.
 |---|---|---|
 | Node.js | >= 22.12 | https://nodejs.org (or your package manager) |
 | npm | ships with Node | — |
-| Rust (stable) | 1.99.1 used here; any recent stable works | `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \| sh -s -- -y` |
+| Rust (stable) | 1.99.1 used here; any recent stable works (1.100.1 verified in the Phase 4 clean-clone run) | `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \| sh -s -- -y` |
 | Rust target | `wasm32v1-none` | `rustup target add wasm32v1-none` |
 | `rustfmt` (for `cargo fmt`) | ships with the default rustup profile | `rustup component add rustfmt` |
-| Stellar CLI | **30.0.1** | `curl -L -o stellar.tar.gz https://github.com/stellar/stellar-cli/releases/download/v30.0.1/stellar-cli-30.0.1-x86_64-unknown-linux-gnu.tar.gz && tar xzf stellar.tar.gz && mv stellar ~/.cargo/bin/stellar` (Linux x86_64; other platforms: https://developers.stellar.org/docs/tools/cli) |
+| Stellar CLI | **30.0.1** | `curl -L -o stellar.tar.gz https://github.com/stellar/stellar-cli/releases/download/v30.0.1/stellar-cli-30.0.1-x86_64-unknown-linux-gnu.tar.gz && tar xzf stellar.tar.gz --no-same-owner && mv stellar ~/.cargo/bin/stellar` (Linux x86_64; other platforms: https://developers.stellar.org/docs/tools/cli) |
 
 Make sure `~/.cargo/bin` is on PATH:
 
 ```sh
 export PATH="$HOME/.cargo/bin:$PATH"
 ```
+
+> `--no-same-owner` on the Stellar CLI tarball matters if you extract it
+> as root inside a user-namespaced container: the tarball's entries are
+> owned by uid 1001, and restoring that ownership fails with `Operation
+> not permitted` on such filesystems (found in the Phase 4 clean-clone
+> run). On a normal machine plain `tar xzf` works too; the flag is
+> harmless there.
 
 ### Environment variables
 
@@ -379,7 +386,9 @@ steps hidden. It runs, in order:
 3. `stellar contract build` (only if the wasms are missing).
 4. **Bootstrap** (only when `scripts/.deploy-state.json` does not
    exist): `deploy.mjs` (fresh identities + deploy + main agent rule),
-   `fund-account.mjs 10` (10 testnet USDC via the DEX),
+   `fund-account.mjs 10` (10 testnet USDC via the DEX, plus the demo
+   merchant's USDC trustline — without it the SAC `balance()` traps with
+   Contract #13 and the premium payment cannot credit the merchant),
    `add-x402-rule.mjs` (x402 rule, rein-policy v2 only).
 5. **Phase 2 direct payments** — `agent/demo.mjs`: approved 0.5 USDC
    payment (real tx hash), over-cap 2 USDC denial, unknown-merchant

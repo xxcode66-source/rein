@@ -258,9 +258,14 @@ export class ReinAgent {
     // spendData() resolves to null for rules that attach only rein-policy
     // v2 (rule 5): the native spending_limit policy is not installed there,
     // and its budget lives in rein-policy v2's own fields instead.
+    // The merchant balance is informational and must not fail the whole
+    // snapshot: the SAC balance() for a classic account with no trustline
+    // traps with Contract #13, so a trustline-less merchant resolves to
+    // null here (the demo bootstrap creates the merchant trustline in
+    // fund-account.mjs; this only degrades the display, never a payment).
     const [accountUsdc, merchantUsdc, agentXlm, spend, policy, rulesCount, ledger] = await Promise.all([
       this.usdcBalance(this.cfg.accountId),
-      this.usdcBalance(this.merchantPublicKey()),
+      this.usdcBalance(this.merchantPublicKey()).catch(() => null),
       this.xlmBalance(this.agent.publicKey()),
       this.spendData().catch(() => null),
       this.policyData(),
@@ -280,7 +285,7 @@ export class ReinAgent {
       accountUsdcStroops: accountUsdc,
       accountUsdc: formatUsdc(accountUsdc),
       merchantUsdcStroops: merchantUsdc,
-      merchantUsdc: formatUsdc(merchantUsdc),
+      merchantUsdc: merchantUsdc === null ? null : formatUsdc(merchantUsdc),
       agentXlm,
       perTxCapStroops: BigInt(policy.per_tx_cap),
       perTxCap: formatUsdc(policy.per_tx_cap),

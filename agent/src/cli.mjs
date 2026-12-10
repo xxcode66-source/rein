@@ -118,7 +118,7 @@ async function cmdStatus(agent, opts) {
   console.log(`agent:    ${st.agent} (XLM: ${st.agentXlm ?? '?'})`);
   console.log(`merchant: ${st.merchant}`);
   console.log(`ledger:   ${st.ledger}`);
-  console.log(`account USDC:  ${st.accountUsdc} (merchant: ${st.merchantUsdc})`);
+  console.log(`account USDC:  ${st.accountUsdc} (merchant: ${st.merchantUsdc ?? 'no trustline'})`);
   console.log(`per-tx cap:    ${st.perTxCap} USDC`);
   console.log(`daily budget:  ${st.spendingLimit} USDC / ${st.periodLedgers} ledgers (rolling)`);
   console.log(`spent (window): ${st.cachedTotalSpent} USDC`);
