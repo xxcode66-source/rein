@@ -39,7 +39,7 @@ function expect(condition, message) {
 
 const merchant = agent.merchantPublicKey();
 console.log(`account: ${cfg.accountId} (rule ${cfg.agentRuleId})`);
-console.log(`agent:   ${agent.agentPublicKey()}`);
+console.log(`agent:   ${agent.agentPublicKey}`);
 console.log(`merchant: ${merchant}`);
 
 const statusBefore = await agent.status();
