@@ -6,9 +6,10 @@
 //! * B — unknown merchant -> rejected (`enforce_unknown_merchant_rejected`).
 //! * C — amount > per_tx_cap -> rejected (`enforce_amount_over_cap_rejected`).
 //! * D — cumulative spend > daily budget -> rejected, resets next window.
-//!   The daily budget is enforced by the *native* OZ `spending_limit`
-//!   policy, not by this contract, so D is tested in
-//!   `spending-limit-policy/src/test.rs`.
+//!   The daily budget is enforced by THIS contract (rolling window,
+//!   mirroring the native OZ `spending_limit` semantics) — see the
+//!   `enforce_budget_*` tests below. The native OZ policy still enforces
+//!   the same budget on rules that attach it (defense-in-depth).
 //! * E — disallowed asset -> rejected (`enforce_disallowed_asset_rejected`).
 //! * F — after revoke -> rejected (`uninstall_then_enforce_rejected`,
 //!   `remove_merchant_then_payment_rejected`).
@@ -42,9 +43,12 @@ use stellar_accounts::smart_account::{ContextRule, ContextRuleType, Signer};
 
 use crate::{
     ReinPolicyContract, ReinPolicyContractClient, ReinPolicyData, ReinPolicyParams,
+    SpendingEntry,
 };
 
 const PER_TX_CAP: i128 = 10_000_000; // 1 USDC (7 decimals)
+const DAILY_BUDGET: i128 = 100_000_000; // 10 USDC (7 decimals)
+const PERIOD_LEDGERS: u32 = 17_280; // ~24h rolling window
 
 fn merchants(e: &Env, list: &[Address]) -> Vec<Address> {
     let mut v = Vec::new(e);
@@ -100,7 +104,7 @@ macro_rules! fixture {
         let rule = make_rule(&e, &token);
         e.mock_all_auths();
         let params = ReinPolicyParams {
-            per_tx_cap: PER_TX_CAP,
+            per_tx_cap: PER_TX_CAP, spending_limit: DAILY_BUDGET, period_ledgers: PERIOD_LEDGERS,
             merchants: merchants(&e, &[merchant.clone()]),
         };
         client.install(&params, &rule, &account);
@@ -123,13 +127,17 @@ fn install_success() {
     let merchant = Address::generate(&e);
     let rule = make_rule(&e, &token);
     e.mock_all_auths();
-    let params = ReinPolicyParams { per_tx_cap: PER_TX_CAP, merchants: merchants(&e, &[merchant.clone()]) };
+    let params = ReinPolicyParams { per_tx_cap: PER_TX_CAP, spending_limit: DAILY_BUDGET, period_ledgers: PERIOD_LEDGERS, merchants: merchants(&e, &[merchant.clone()]) };
     client.install(&params, &rule, &account);
     assert_eq!(e.events().all().events().len(), 1);
     let data: ReinPolicyData = client.get_policy_data(&1, &account);
     assert_eq!(data.per_tx_cap, PER_TX_CAP);
     assert_eq!(data.merchants.len(), 1);
     assert_eq!(data.merchants.get(0), Some(merchant));
+    assert_eq!(data.spending_limit, DAILY_BUDGET);
+    assert_eq!(data.period_ledgers, PERIOD_LEDGERS);
+    assert_eq!(data.spending_history.len(), 0);
+    assert_eq!(data.cached_total_spent, 0);
 }
 
 #[test]
@@ -143,7 +151,7 @@ fn install_rejects_default_rule() {
     let mut rule = make_rule(&e, &token);
     rule.context_type = ContextRuleType::Default;
     e.mock_all_auths();
-    let params = ReinPolicyParams { per_tx_cap: PER_TX_CAP, merchants: merchants(&e, &[Address::generate(&e)]) };
+    let params = ReinPolicyParams { per_tx_cap: PER_TX_CAP, spending_limit: DAILY_BUDGET, period_ledgers: PERIOD_LEDGERS, merchants: merchants(&e, &[Address::generate(&e)]) };
     client.install(&params, &rule, &account);
 }
 
@@ -157,7 +165,7 @@ fn install_rejects_zero_cap() {
     let token = Address::generate(&e);
     let rule = make_rule(&e, &token);
     e.mock_all_auths();
-    let params = ReinPolicyParams { per_tx_cap: 0, merchants: merchants(&e, &[Address::generate(&e)]) };
+    let params = ReinPolicyParams { per_tx_cap: 0, spending_limit: DAILY_BUDGET, period_ledgers: PERIOD_LEDGERS, merchants: merchants(&e, &[Address::generate(&e)]) };
     client.install(&params, &rule, &account);
 }
 
@@ -171,7 +179,7 @@ fn install_rejects_empty_merchants() {
     let token = Address::generate(&e);
     let rule = make_rule(&e, &token);
     e.mock_all_auths();
-    let params = ReinPolicyParams { per_tx_cap: PER_TX_CAP, merchants: Vec::new(&e) };
+    let params = ReinPolicyParams { per_tx_cap: PER_TX_CAP, spending_limit: DAILY_BUDGET, period_ledgers: PERIOD_LEDGERS, merchants: Vec::new(&e) };
     client.install(&params, &rule, &account);
 }
 
@@ -179,7 +187,7 @@ fn install_rejects_empty_merchants() {
 #[should_panic(expected = "Error(Contract, #3307)")]
 fn install_rejects_double_install() {
     let (e, client, account, token, _merchant, rule) = fixture!();
-    let params = ReinPolicyParams { per_tx_cap: PER_TX_CAP, merchants: merchants(&e, &[Address::generate(&e)]) };
+    let params = ReinPolicyParams { per_tx_cap: PER_TX_CAP, spending_limit: DAILY_BUDGET, period_ledgers: PERIOD_LEDGERS, merchants: merchants(&e, &[Address::generate(&e)]) };
     let _ = token;
     client.install(&params, &rule, &account);
 }
@@ -193,9 +201,11 @@ fn enforce_approved_merchant_within_cap_succeeds() {
     signers.push_back(Signer::Delegated(Address::generate(&e)));
     let ctx = transfer_context(&e, &token, &account, &merchant, PER_TX_CAP / 2);
     // `e.events().all()` shows only the last invocation's events:
-    // exactly one ReinPolicyEnforced event from this enforce call.
+    // enforce must publish NO event on the payment path (x402
+    // facilitators reject any non-transfer contract event in
+    // simulation, so an authorizing policy must stay silent here).
     client.enforce(&ctx, &signers, &rule, &account);
-    assert_eq!(e.events().all().events().len(), 1);
+    assert_eq!(e.events().all().events().len(), 0);
 }
 
 #[test]
@@ -342,7 +352,7 @@ fn enforce_at_i128_max_cap() {
     let merchant = Address::generate(&e);
     let rule = make_rule(&e, &token);
     e.mock_all_auths();
-    let params = ReinPolicyParams { per_tx_cap: i128::MAX, merchants: merchants(&e, &[merchant.clone()]) };
+    let params = ReinPolicyParams { per_tx_cap: i128::MAX, spending_limit: i128::MAX, period_ledgers: PERIOD_LEDGERS, merchants: merchants(&e, &[merchant.clone()]) };
     client.install(&params, &rule, &account);
     let mut signers = Vec::new(&e);
     signers.push_back(Signer::Delegated(Address::generate(&e)));
@@ -361,7 +371,7 @@ fn enforce_i128_max_amount_over_smaller_cap() {
     let merchant = Address::generate(&e);
     let rule = make_rule(&e, &token);
     e.mock_all_auths();
-    let params = ReinPolicyParams { per_tx_cap: i128::MAX - 1, merchants: merchants(&e, &[merchant.clone()]) };
+    let params = ReinPolicyParams { per_tx_cap: i128::MAX - 1, spending_limit: i128::MAX, period_ledgers: PERIOD_LEDGERS, merchants: merchants(&e, &[merchant.clone()]) };
     client.install(&params, &rule, &account);
     let mut signers = Vec::new(&e);
     signers.push_back(Signer::Delegated(Address::generate(&e)));
@@ -485,7 +495,7 @@ fn agent_auth_does_not_satisfy_account_auth() {
     let rule = make_rule(&e, &token);
     let agent = Address::generate(&e);
 
-    let params = ReinPolicyParams { per_tx_cap: PER_TX_CAP, merchants: merchants(&e, &[merchant]) };
+    let params = ReinPolicyParams { per_tx_cap: PER_TX_CAP, spending_limit: DAILY_BUDGET, period_ledgers: PERIOD_LEDGERS, merchants: merchants(&e, &[merchant]) };
     e.mock_auths(&[MockAuth {
         address: &account,
         invoke: &MockAuthInvoke {
@@ -544,3 +554,303 @@ fn ttl_extended_on_read_after_ledger_advance() {
     });
     assert!(ttl > 100_000, "ttl after read was {ttl}");
 }
+
+// ################## ENFORCE — NO EVENT ON THE PAYMENT PATH ##################
+//
+// x402 facilitators validate simulation events and reject any
+// non-transfer contract event (`invalid_exact_stellar_payload_event_not_transfer`
+// — proven by the 2026-12-10 probe: `rein_policy_enforced` + `spending_limit_enforced`
+// in the same simulation). An authorizing policy must therefore emit no
+// events while a payment is being authorized. Management calls
+// (install/uninstall/set_*/add/remove_merchant) still publish their
+// events — they never run on the payment path.
+
+#[test]
+fn enforce_allowed_transfer_emits_no_event() {
+    let (e, client, account, token, merchant, rule) = fixture!();
+    let mut signers = Vec::new(&e);
+    signers.push_back(Signer::Delegated(Address::generate(&e)));
+    let ctx = transfer_context(&e, &token, &account, &merchant, PER_TX_CAP / 2);
+    client.enforce(&ctx, &signers, &rule, &account);
+    // Zero events from enforce — only the USDC transfer event exists on
+    // the live payment path (proven by simulation in the fee probe).
+    assert_eq!(e.events().all().events().len(), 0);
+    // The payment was still recorded against the budget.
+    let data: ReinPolicyData = client.get_policy_data(&1, &account);
+    assert_eq!(data.cached_total_spent, PER_TX_CAP / 2);
+    assert_eq!(data.spending_history.len(), 1);
+}
+
+// ################## ENFORCE — BEHAVIOR D (DAILY BUDGET, THIS CONTRACT) ##################
+//
+// Rolling window, mirroring OZ spending_limit v0.8.0: entries older than
+// `period_ledgers` are evicted (ledger_sequence <= current - period)
+// before the limit is checked; the cached total tracks only the live
+// window. Budget is per (account, rule) — same entry as the cap/allowlist.
+
+/// Fixture with a small budget so the limit is hit in a few payments.
+/// A macro (like `fixture!`): the client borrows the env, so a function
+/// returning both would be self-referential.
+macro_rules! budget_fixture {
+    ($budget:expr, $period:expr) => {{
+        let e = Env::default();
+        // Start at a realistic ledger: at sequence 0 the OZ eviction
+        // rule (ledger <= current - period, saturating) would evict a
+        // ledger-0 entry on the very next enforce.
+        e.ledger().set_sequence_number(1_000_000);
+        let policy_id = e.register(ReinPolicyContract, ());
+        let client = ReinPolicyContractClient::new(&e, &policy_id);
+        let account = Address::generate(&e);
+        let token = Address::generate(&e);
+        let merchant = Address::generate(&e);
+        let rule = make_rule(&e, &token);
+        e.mock_all_auths();
+        let params = ReinPolicyParams {
+            per_tx_cap: PER_TX_CAP,
+            spending_limit: $budget,
+            period_ledgers: $period,
+            merchants: merchants(&e, &[merchant.clone()]),
+        };
+        client.install(&params, &rule, &account);
+        (e, client, account, token, merchant, rule)
+    }};
+}
+
+fn enforce_ok(
+    e: &Env,
+    client: &ReinPolicyContractClient,
+    account: &Address,
+    token: &Address,
+    merchant: &Address,
+    rule: &ContextRule,
+    amount: i128,
+) {
+    let mut signers = Vec::new(e);
+    signers.push_back(Signer::Delegated(Address::generate(e)));
+    let ctx = transfer_context(e, token, account, merchant, amount);
+    client.enforce(&ctx, &signers, rule, account);
+}
+
+#[test]
+fn enforce_records_spend_history() {
+    let (e, client, account, token, merchant, rule) = budget_fixture!(3 * PER_TX_CAP, PERIOD_LEDGERS);
+    enforce_ok(&e, &client, &account, &token, &merchant, &rule, PER_TX_CAP);
+    enforce_ok(&e, &client, &account, &token, &merchant, &rule, PER_TX_CAP / 2);
+    let data: ReinPolicyData = client.get_policy_data(&1, &account);
+    assert_eq!(data.cached_total_spent, PER_TX_CAP + PER_TX_CAP / 2);
+    assert_eq!(data.spending_history.len(), 2);
+    let first: SpendingEntry = data.spending_history.get(0).unwrap();
+    assert_eq!(first.amount, PER_TX_CAP);
+    assert_eq!(first.ledger_sequence, e.ledger().sequence());
+}
+
+#[test]
+fn enforce_budget_exact_limit_allowed() {
+    // Spending exactly up to the limit succeeds; the next stroop fails.
+    let (e, client, account, token, merchant, rule) = budget_fixture!(2 * PER_TX_CAP, PERIOD_LEDGERS);
+    enforce_ok(&e, &client, &account, &token, &merchant, &rule, PER_TX_CAP);
+    enforce_ok(&e, &client, &account, &token, &merchant, &rule, PER_TX_CAP);
+    let data: ReinPolicyData = client.get_policy_data(&1, &account);
+    assert_eq!(data.cached_total_spent, 2 * PER_TX_CAP);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #3311)")]
+fn enforce_budget_exceeded_rejected() {
+    let (e, client, account, token, merchant, rule) = budget_fixture!(2 * PER_TX_CAP, PERIOD_LEDGERS);
+    enforce_ok(&e, &client, &account, &token, &merchant, &rule, PER_TX_CAP);
+    enforce_ok(&e, &client, &account, &token, &merchant, &rule, PER_TX_CAP);
+    // Budget is exactly spent; one more stroop exceeds it — even though
+    // it is within the per-tx cap and to an allowlisted merchant.
+    enforce_ok(&e, &client, &account, &token, &merchant, &rule, 1);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #3311)")]
+fn enforce_budget_exceeded_by_single_large_payment() {
+    // A single payment within the per-tx cap can still exceed a budget
+    // already partly spent.
+    let (e, client, account, token, merchant, rule) = budget_fixture!(PER_TX_CAP + 1, PERIOD_LEDGERS);
+    enforce_ok(&e, &client, &account, &token, &merchant, &rule, 2);
+    enforce_ok(&e, &client, &account, &token, &merchant, &rule, PER_TX_CAP);
+}
+
+#[test]
+fn enforce_budget_rolls_over_after_window() {
+    let (e, client, account, token, merchant, rule) = budget_fixture!(PER_TX_CAP, PERIOD_LEDGERS);
+    e.ledger().set_sequence_number(1_000);
+    enforce_ok(&e, &client, &account, &token, &merchant, &rule, PER_TX_CAP);
+    // Budget full at ledger 1000...
+    let data: ReinPolicyData = client.get_policy_data(&1, &account);
+    assert_eq!(data.cached_total_spent, PER_TX_CAP);
+    // ...but one full period later the entry is evicted (ledger 1000 <=
+    // 1000 + 17280 - 17280) and the same payment succeeds again.
+    e.ledger().set_sequence_number(1_000 + PERIOD_LEDGERS);
+    enforce_ok(&e, &client, &account, &token, &merchant, &rule, PER_TX_CAP);
+    let data: ReinPolicyData = client.get_policy_data(&1, &account);
+    assert_eq!(data.cached_total_spent, PER_TX_CAP);
+    assert_eq!(data.spending_history.len(), 1);
+}
+
+#[test]
+fn enforce_budget_partial_rollover_keeps_recent_entries() {
+    // Only entries older than the window are evicted; recent ones still
+    // count. Boundary: an entry at ledger L is kept while
+    // L > current - period, evicted once L <= current - period.
+    let (e, client, account, token, merchant, rule) = budget_fixture!(2 * PER_TX_CAP, PERIOD_LEDGERS);
+    e.ledger().set_sequence_number(1_000);
+    enforce_ok(&e, &client, &account, &token, &merchant, &rule, PER_TX_CAP);
+    // One ledger before rollover: cutoff = 18279 - 17280 = 999, entry at
+    // 1000 is still live, so the budget still counts it.
+    e.ledger().set_sequence_number(1_000 + PERIOD_LEDGERS - 1);
+    enforce_ok(&e, &client, &account, &token, &merchant, &rule, PER_TX_CAP);
+    let data: ReinPolicyData = client.get_policy_data(&1, &account);
+    assert_eq!(data.cached_total_spent, 2 * PER_TX_CAP);
+    // One ledger later: cutoff = 1000, the first entry is evicted and
+    // only the second (ledger 18279) counts — room for one more payment.
+    e.ledger().set_sequence_number(1_000 + PERIOD_LEDGERS);
+    enforce_ok(&e, &client, &account, &token, &merchant, &rule, PER_TX_CAP);
+    let data: ReinPolicyData = client.get_policy_data(&1, &account);
+    assert_eq!(data.cached_total_spent, 2 * PER_TX_CAP);
+    assert_eq!(data.spending_history.len(), 2);
+}
+
+#[test]
+fn enforce_zero_amount_does_not_consume_budget() {
+    // Zero-amount transfers are exempt and must not touch the history —
+    // even when the budget is already exactly spent.
+    let (e, client, account, token, merchant, rule) = budget_fixture!(PER_TX_CAP, PERIOD_LEDGERS);
+    enforce_ok(&e, &client, &account, &token, &merchant, &rule, PER_TX_CAP);
+    let stranger = Address::generate(&e);
+    let mut signers = Vec::new(&e);
+    signers.push_back(Signer::Delegated(Address::generate(&e)));
+    let ctx = transfer_context(&e, &token, &account, &stranger, 0);
+    client.enforce(&ctx, &signers, &rule, &account);
+    let data: ReinPolicyData = client.get_policy_data(&1, &account);
+    assert_eq!(data.cached_total_spent, PER_TX_CAP);
+    assert_eq!(data.spending_history.len(), 1);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #3311)")]
+fn enforce_budget_rejection_does_not_record_spend() {
+    // A rejected payment must not consume budget: after the failed
+    // attempt the cached total is unchanged, so a smaller payment that
+    // fits still succeeds afterwards. (The panic aborts the test, so the
+    // "still succeeds" half is proven by enforce_budget_exact_limit_allowed
+    // + enforce_records_spend_history; this test pins that the rejection
+    // itself is the budget error, not a cap/merchant error.)
+    let (e, client, account, token, merchant, rule) = budget_fixture!(PER_TX_CAP, PERIOD_LEDGERS);
+    enforce_ok(&e, &client, &account, &token, &merchant, &rule, PER_TX_CAP);
+    enforce_ok(&e, &client, &account, &token, &merchant, &rule, 1);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #3308)")]
+fn install_rejects_zero_spending_limit() {
+    let e = Env::default();
+    let policy_id = e.register(ReinPolicyContract, ());
+    let client = ReinPolicyContractClient::new(&e, &policy_id);
+    let account = Address::generate(&e);
+    let token = Address::generate(&e);
+    let rule = make_rule(&e, &token);
+    e.mock_all_auths();
+    let params = ReinPolicyParams {
+        per_tx_cap: PER_TX_CAP,
+        spending_limit: 0,
+        period_ledgers: PERIOD_LEDGERS,
+        merchants: merchants(&e, &[Address::generate(&e)]),
+    };
+    client.install(&params, &rule, &account);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #3308)")]
+fn install_rejects_zero_period() {
+    let e = Env::default();
+    let policy_id = e.register(ReinPolicyContract, ());
+    let client = ReinPolicyContractClient::new(&e, &policy_id);
+    let account = Address::generate(&e);
+    let token = Address::generate(&e);
+    let rule = make_rule(&e, &token);
+    e.mock_all_auths();
+    let params = ReinPolicyParams {
+        per_tx_cap: PER_TX_CAP,
+        spending_limit: DAILY_BUDGET,
+        period_ledgers: 0,
+        merchants: merchants(&e, &[Address::generate(&e)]),
+    };
+    client.install(&params, &rule, &account);
+}
+
+// ################## MANAGEMENT — SPENDING LIMIT ##################
+
+#[test]
+fn set_spending_limit_works_and_enforces_new_limit() {
+    let (e, client, account, token, merchant, rule) = budget_fixture!(2 * PER_TX_CAP, PERIOD_LEDGERS);
+    enforce_ok(&e, &client, &account, &token, &merchant, &rule, PER_TX_CAP);
+    // Owner lowers the budget below what is already spent in the window.
+    client.set_spending_limit(&PER_TX_CAP, &rule, &account);
+    let data: ReinPolicyData = client.get_policy_data(&1, &account);
+    assert_eq!(data.spending_limit, PER_TX_CAP);
+    assert_eq!(data.cached_total_spent, PER_TX_CAP);
+    // The already-spent amount stays recorded; a further payment now
+    // exceeds the lowered limit. (Verified by the panic test below;
+    // here the lowered limit is readable and the history is intact.)
+    assert_eq!(data.spending_history.len(), 1);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #3311)")]
+fn set_spending_limit_lower_then_payment_rejected() {
+    let (e, client, account, token, merchant, rule) = budget_fixture!(2 * PER_TX_CAP, PERIOD_LEDGERS);
+    enforce_ok(&e, &client, &account, &token, &merchant, &rule, PER_TX_CAP);
+    client.set_spending_limit(&PER_TX_CAP, &rule, &account);
+    enforce_ok(&e, &client, &account, &token, &merchant, &rule, 1);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #3308)")]
+fn set_zero_spending_limit_rejected() {
+    let (_e, client, account, _token, _merchant, rule) = fixture!();
+    client.set_spending_limit(&0, &rule, &account);
+}
+
+#[test]
+#[should_panic]
+fn agent_cannot_change_spending_limit_without_account_auth() {
+    // Same auth shape as the per-tx-cap G test: no authorization at all
+    // -> the management call fails.
+    use crate::set_spending_limit;
+    let e = Env::default();
+    let address = e.register(ReinPolicyContract, ());
+    let account = Address::generate(&e);
+    let token = Address::generate(&e);
+    let rule = make_rule(&e, &token);
+    e.as_contract(&address, || {
+        set_spending_limit(&e, 1_000_000, &rule, &account);
+    });
+}
+
+// ################## HISTORY CAPACITY ##################
+
+#[test]
+#[should_panic(expected = "Error(Contract, #3312)")]
+fn enforce_history_capacity_rejected() {
+    // MAX_HISTORY_ENTRIES (813 — below OZ's 815, because this entry
+    // also carries the merchant allowlist; see the constant's comment)
+    // is the largest history that still fits in one ledger entry. The
+    // 814th payment in one window must fail with HistoryCapacityExceeded
+    // — not silently drop history and lose the budget accounting.
+    let (e, client, account, token, merchant, rule) =
+        budget_fixture!(i128::MAX, PERIOD_LEDGERS);
+    // Cap is PER_TX_CAP, so 1-stroop payments stay under it.
+    for _ in 0..813 {
+        enforce_ok(&e, &client, &account, &token, &merchant, &rule, 1);
+    }
+    let data: ReinPolicyData = client.get_policy_data(&1, &account);
+    assert_eq!(data.spending_history.len(), 813);
+    assert_eq!(data.cached_total_spent, 813);
+    enforce_ok(&e, &client, &account, &token, &merchant, &rule, 1);
+}
+

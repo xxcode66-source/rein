@@ -6,12 +6,32 @@
 //! * a **per-transaction cap** — no single `transfer` may exceed `per_tx_cap`;
 //! * a **merchant allowlist** — the `transfer` destination must be listed;
 //! * an **asset check** — the called contract must be the token pinned by
-//!   the rule's `CallContract(token)` type.
+//!   the rule's `CallContract(token)` type;
+//! * a **daily budget** — cumulative `transfer` amounts within a rolling
+//!   window of `period_ledgers` ledgers may not exceed `spending_limit`
+//!   (same rolling-window semantics as the native OZ `spending_limit`
+//!   policy: entries older than the window are evicted before the check).
 //!
-//! It is attached alongside the native OZ `spending_limit` policy on the
-//! agent's `CallContract(token)` context rule. Both policies must pass for a
-//! payment to be authorized; a panic in either one fails the smart account's
-//! `__check_auth`, so the transaction never executes.
+//! On the agent's main `CallContract(token)` rule it is attached alongside
+//! the native OZ `spending_limit` policy (defense-in-depth: both policies
+//! must pass for a payment to be authorized; a panic in either one fails
+//! the smart account's `__check_auth`, so the transaction never executes).
+//! On the x402 rule it is attached **alone**: the native policy emits a
+//! `spending_limit_enforced` event during `enforce`, and x402 facilitators
+//! reject any non-transfer contract event in simulation, so a rule meant
+//! for facilitator settlement must not attach it. That is why the budget
+//! lives in this contract as well — a single-policy rule still has a
+//! daily budget.
+//!
+//! **No events on the payment path.** `enforce` publishes no contract
+//! event: x402 facilitators validate simulation events and reject any
+//! non-transfer contract event (`invalid_exact_stellar_payload_event_not_transfer`,
+//! proven by the 2026-12-10 facilitator probe — the old
+//! `rein_policy_enforced` event plus the native `spending_limit_enforced`
+//! event both failed validation). Only the token's own `transfer` event
+//! may appear in a payment simulation. Management functions
+//! (`install`/`uninstall`/`set_*`/`add_merchant`/`remove_merchant`) still
+//! publish their events — they never run on the payment path.
 //!
 //! ## Design notes
 //!
@@ -92,18 +112,10 @@ pub enum ReinPolicyError {
     MerchantAlreadyListed = 3309,
     /// Removing a merchant that is not listed.
     MerchantNotListed = 3310,
-}
-
-/// Event emitted when the policy allows a transfer.
-#[contractevent]
-#[derive(Clone, Debug)]
-pub struct ReinPolicyEnforced {
-    #[topic]
-    pub smart_account: Address,
-    pub context_rule_id: u32,
-    pub merchant: Address,
-    pub amount: i128,
-    pub per_tx_cap: i128,
+    /// Cumulative spend in the rolling window would exceed spending_limit.
+    SpendingLimitExceeded = 3311,
+    /// The spend history has reached MAX_HISTORY_ENTRIES (815).
+    HistoryCapacityExceeded = 3312,
 }
 
 /// Event emitted when the policy is installed.
@@ -115,6 +127,8 @@ pub struct ReinPolicyInstalled {
     pub context_rule_id: u32,
     pub per_tx_cap: i128,
     pub merchant_count: u32,
+    pub spending_limit: i128,
+    pub period_ledgers: u32,
 }
 
 /// Event emitted when the policy is uninstalled.
@@ -134,6 +148,16 @@ pub struct ReinPolicyCapChanged {
     pub smart_account: Address,
     pub context_rule_id: u32,
     pub per_tx_cap: i128,
+}
+
+/// Event emitted when the owner changes the spending limit.
+#[contractevent]
+#[derive(Clone, Debug)]
+pub struct ReinPolicyBudgetChanged {
+    #[topic]
+    pub smart_account: Address,
+    pub context_rule_id: u32,
+    pub spending_limit: i128,
 }
 
 /// Event emitted when the owner adds a merchant to the allowlist.
@@ -168,6 +192,23 @@ pub struct ReinPolicyParams {
     /// which is a foot-gun at install time (lock the rule later, explicitly,
     /// by removing merchants).
     pub merchants: Vec<Address>,
+    /// Maximum cumulative spend within one rolling window, in the token's
+    /// smallest units. Must be > 0.
+    pub spending_limit: i128,
+    /// Rolling window length in ledgers (17,280 ≈ 24h at ~5s per ledger).
+    /// Must be > 0.
+    pub period_ledgers: u32,
+}
+
+/// One recorded spend: the amount and the ledger it happened on.
+/// Same shape as OZ's `SpendingEntry` (spending_limit v0.8.0).
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpendingEntry {
+    /// The amount spent in this transaction.
+    pub amount: i128,
+    /// The ledger sequence when this transaction occurred.
+    pub ledger_sequence: u32,
 }
 
 /// Stored policy configuration for one (smart_account, context_rule).
@@ -178,6 +219,15 @@ pub struct ReinPolicyData {
     pub per_tx_cap: i128,
     /// Allowlisted destination addresses.
     pub merchants: Vec<Address>,
+    /// Maximum cumulative spend within one rolling window.
+    pub spending_limit: i128,
+    /// Rolling window length in ledgers.
+    pub period_ledgers: u32,
+    /// History of spends with their ledger sequences (bounded, see
+    /// [`MAX_HISTORY_ENTRIES`]).
+    pub spending_history: Vec<SpendingEntry>,
+    /// Cached total of all amounts in `spending_history`.
+    pub cached_total_spent: i128,
 }
 
 /// Storage keys for REIN policy data. Mirrors the OZ spending-limit key
@@ -197,6 +247,21 @@ const DAY_IN_LEDGERS: u32 = 17280;
 pub const REIN_POLICY_EXTEND_AMOUNT: u32 = 30 * DAY_IN_LEDGERS;
 /// Bump the TTL when it falls below this (~29 days).
 pub const REIN_POLICY_TTL_THRESHOLD: u32 = REIN_POLICY_EXTEND_AMOUNT - DAY_IN_LEDGERS;
+
+/// Maximum number of spend entries to keep in history. Same *principle*
+/// as OZ 0.8.0 (`MAX_HISTORY_ENTRIES` = 815): the largest history that
+/// still fits in a single ledger entry. OZ's 815 is derived for the
+/// `SpendingLimitData` shape; this entry is wider (it also carries the
+/// merchant allowlist), so its limit is lower. Measured on the test host:
+/// the `ReinPolicyData` value serializes to 284 + 80 bytes per entry, and
+/// the host counts ~140 bytes of entry key/framing on top, so an entry
+/// with 814 spends is 65,544 bytes — 8 over the 65,536-byte
+/// `contractDataEntrySizeBytes` limit — and the host rejects the write
+/// with an untyped budget error before `HistoryCapacityExceeded` could
+/// fire (proven by the `enforce_history_capacity_rejected` test, which
+/// failed exactly that way at 814). With 813 entries the entry is
+/// ~65,464 bytes and fits, so 813 is the largest enforceable cap here.
+pub const MAX_HISTORY_ENTRIES: u32 = 813;
 
 /// TTL parameters for policy entries, clamped to what the live network
 /// allows.
@@ -267,10 +332,42 @@ fn touch(e: &Env, key: &ReinPolicyStorageKey) {
 
 // ################## CHANGE STATE ##################
 
-/// Enforces the REIN policy: per-transaction cap, merchant allowlist and
-/// asset check. Requires authorization from the smart account. Panics
-/// (which fails the smart account's `__check_auth`) when any condition is
-/// not met.
+/// Removes spend entries outside the rolling window. Returns the total
+/// amount removed, which the caller subtracts from `cached_total_spent`.
+/// Mirrors OZ spending_limit v0.8.0 `cleanup_old_entries`: entries with
+/// `ledger_sequence <= current_ledger - period_ledgers` are evicted
+/// (the window is `(current - period, current]`).
+fn cleanup_old_entries(
+    spending_history: &mut Vec<SpendingEntry>,
+    current_ledger: u32,
+    period_ledgers: u32,
+) -> i128 {
+    let cutoff_ledger = current_ledger.saturating_sub(period_ledgers);
+    let mut removed_total = 0i128;
+
+    while let Some(entry) = spending_history.get(0) {
+        if entry.ledger_sequence <= cutoff_ledger {
+            removed_total += entry.amount;
+            spending_history.pop_front();
+        } else {
+            break;
+        }
+    }
+
+    removed_total
+}
+
+/// Enforces the REIN policy: per-transaction cap, merchant allowlist,
+/// asset check, and rolling daily budget. Requires authorization from the
+/// smart account. Panics (which fails the smart account's `__check_auth`)
+/// when any condition is not met.
+///
+/// **This function publishes no contract event.** x402 facilitators
+/// validate the events in a payment simulation and reject any
+/// non-transfer contract event, so an authorizing policy must stay
+/// silent on the payment path. The budget accounting is still persisted
+/// (spend history + cached total in the same `ReinPolicyData` entry);
+/// only the event is gone.
 ///
 /// # Arguments
 /// * `e` - Access to the Soroban environment.
@@ -290,12 +387,14 @@ fn touch(e: &Env, key: &ReinPolicyStorageKey) {
 /// * [`ReinPolicyError::LessThanZero`] - Negative transfer amount.
 /// * [`ReinPolicyError::PerTxCapExceeded`] - Amount exceeds the cap.
 /// * [`ReinPolicyError::MerchantNotAllowed`] - Destination not allowlisted.
+/// * [`ReinPolicyError::SpendingLimitExceeded`] - Cumulative spend in the
+///   rolling window would exceed `spending_limit`.
+/// * [`ReinPolicyError::HistoryCapacityExceeded`] - Spend history is full
+///   (`MAX_HISTORY_ENTRIES`).
 /// * [`ReinPolicyError::NotInstalled`] - No policy installed.
 ///
 /// # Events
-/// * topics - `["rein_policy_enforced", smart_account: Address]`
-/// * data - `[context_rule_id: u32, merchant: Address, amount: i128,
-///   per_tx_cap: i128]`
+/// None. See the note above: no events on the payment path.
 pub fn enforce(
     e: &Env,
     context: &Context,
@@ -313,7 +412,8 @@ pub fn enforce(
     }
 
     let key = ReinPolicyStorageKey::AccountContext(smart_account.clone(), context_rule.id);
-    let data = get_policy_data(e, context_rule.id, smart_account);
+    let mut data = get_policy_data(e, context_rule.id, smart_account);
+    let current_ledger = e.ledger().sequence();
 
     // The rule must pin exactly one token contract; that token is the only
     // asset this policy governs. (install() already enforces this, but
@@ -383,16 +483,42 @@ pub fn enforce(
                 panic_with_error!(e, ReinPolicyError::MerchantNotAllowed)
             }
 
+            // Rolling daily budget (mirrors OZ spending_limit v0.8.0):
+            // evict entries older than the window BEFORE checking, so the
+            // cached total matches the live window. Entries at ledger <=
+            // current - period are outside the window.
+            let removed_amount = cleanup_old_entries(
+                &mut data.spending_history,
+                current_ledger,
+                data.period_ledgers,
+            );
+            data.cached_total_spent -= removed_amount;
+
+            // checked_add: a cached total near i128::MAX plus a large
+            // amount must reject as over-budget, never wrap or trap.
+            let new_total = data
+                .cached_total_spent
+                .checked_add(amount)
+                .unwrap_or(i128::MAX);
+            if new_total > data.spending_limit {
+                panic_with_error!(e, ReinPolicyError::SpendingLimitExceeded)
+            }
+
+            if data.spending_history.len() >= MAX_HISTORY_ENTRIES {
+                panic_with_error!(e, ReinPolicyError::HistoryCapacityExceeded)
+            }
+
+            // Record the spend in the same ReinPolicyData entry (one entry
+            // per (account, rule) — no second storage key that could drift
+            // from the cap/allowlist state).
+            let new_entry = SpendingEntry { amount, ledger_sequence: current_ledger };
+            data.spending_history.push_back(new_entry);
+            data.cached_total_spent += amount;
+            e.storage().persistent().set(&key, &data);
             touch(e, &key);
 
-            ReinPolicyEnforced {
-                smart_account: smart_account.clone(),
-                context_rule_id: context_rule.id,
-                merchant: to,
-                amount,
-                per_tx_cap: data.per_tx_cap,
-            }
-            .publish(e);
+            // No event published here — see the doc comment above.
+            let _ = to;
         }
         // CreateContract / CreateContractExternalRef / other contexts are
         // never governed by this policy.
@@ -409,14 +535,15 @@ pub fn enforce(
 /// # Errors
 /// * [`ReinPolicyError::OnlyCallContractAllowed`] - Rule is not
 ///   `CallContract`.
-/// * [`ReinPolicyError::InvalidParams`] - `per_tx_cap <= 0` or the merchant
-///   list is empty.
+/// * [`ReinPolicyError::InvalidParams`] - `per_tx_cap <= 0`, the merchant
+///   list is empty, `spending_limit <= 0`, or `period_ledgers == 0`.
 /// * [`ReinPolicyError::AlreadyInstalled`] - Policy already installed for
 ///   this (smart_account, context_rule).
 ///
 /// # Events
 /// * topics - `["rein_policy_installed", smart_account: Address]`
-/// * data - `[context_rule_id: u32, per_tx_cap: i128, merchant_count: u32]`
+/// * data - `[context_rule_id: u32, per_tx_cap: i128, merchant_count: u32,
+///   spending_limit: i128, period_ledgers: u32]`
 pub fn install(
     e: &Env,
     params: &ReinPolicyParams,
@@ -429,7 +556,11 @@ pub fn install(
         panic_with_error!(e, ReinPolicyError::OnlyCallContractAllowed)
     }
 
-    if params.per_tx_cap <= 0 || params.merchants.is_empty() {
+    if params.per_tx_cap <= 0
+        || params.merchants.is_empty()
+        || params.spending_limit <= 0
+        || params.period_ledgers == 0
+    {
         panic_with_error!(e, ReinPolicyError::InvalidParams)
     }
 
@@ -439,7 +570,14 @@ pub fn install(
     }
 
     let merchant_count = params.merchants.len();
-    let data = ReinPolicyData { per_tx_cap: params.per_tx_cap, merchants: params.merchants.clone() };
+    let data = ReinPolicyData {
+        per_tx_cap: params.per_tx_cap,
+        merchants: params.merchants.clone(),
+        spending_limit: params.spending_limit,
+        period_ledgers: params.period_ledgers,
+        spending_history: Vec::new(e),
+        cached_total_spent: 0,
+    };
     e.storage().persistent().set(&key, &data);
     touch(e, &key);
 
@@ -448,6 +586,8 @@ pub fn install(
         context_rule_id: context_rule.id,
         per_tx_cap: params.per_tx_cap,
         merchant_count,
+        spending_limit: params.spending_limit,
+        period_ledgers: params.period_ledgers,
     }
     .publish(e);
 }
@@ -509,6 +649,48 @@ pub fn set_per_tx_cap(
         smart_account: smart_account.clone(),
         context_rule_id: context_rule.id,
         per_tx_cap: new_cap,
+    }
+    .publish(e);
+}
+
+/// Sets a new spending limit. Owner-only: callable only through the
+/// smart account itself (i.e. under the owner's Default rule), because it
+/// requires authorization from the smart account and the agent's rule
+/// cannot authorize calls to the account. The rolling period is fixed at
+/// install time — only the limit itself can be changed (mirrors the
+/// native spending_limit policy). Lowering the limit below what is already
+/// spent in the window blocks further payments until the window rolls;
+/// it does not erase the recorded history.
+///
+/// # Errors
+/// * [`ReinPolicyError::InvalidParams`] - `new_limit <= 0`.
+/// * [`ReinPolicyError::NotInstalled`] - No policy installed.
+///
+/// # Events
+/// * topics - `["rein_policy_budget_changed", smart_account: Address]`
+/// * data - `[context_rule_id: u32, spending_limit: i128]`
+pub fn set_spending_limit(
+    e: &Env,
+    new_limit: i128,
+    context_rule: &ContextRule,
+    smart_account: &Address,
+) {
+    smart_account.require_auth();
+
+    if new_limit <= 0 {
+        panic_with_error!(e, ReinPolicyError::InvalidParams)
+    }
+
+    let key = ReinPolicyStorageKey::AccountContext(smart_account.clone(), context_rule.id);
+    let mut data = get_policy_data(e, context_rule.id, smart_account);
+    data.spending_limit = new_limit;
+    e.storage().persistent().set(&key, &data);
+    touch(e, &key);
+
+    ReinPolicyBudgetChanged {
+        smart_account: smart_account.clone(),
+        context_rule_id: context_rule.id,
+        spending_limit: new_limit,
     }
     .publish(e);
 }
@@ -649,6 +831,17 @@ impl ReinPolicyContract {
         smart_account: Address,
     ) {
         set_per_tx_cap(&e, new_cap, &context_rule, &smart_account)
+    }
+
+    /// Set a new spending limit. Owner-only: requires authorization
+    /// from the smart account (see [`set_spending_limit`]).
+    pub fn set_spending_limit(
+        e: Env,
+        new_limit: i128,
+        context_rule: ContextRule,
+        smart_account: Address,
+    ) {
+        set_spending_limit(&e, new_limit, &context_rule, &smart_account)
     }
 
     /// Add a merchant to the allowlist. Owner-only (see [`add_merchant`]).

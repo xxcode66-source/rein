@@ -113,6 +113,8 @@ fn e2e_fixture() -> E2E {
             m.push_back(merchant.clone());
             m
         },
+        spending_limit: DAILY_BUDGET,
+        period_ledgers: PERIOD_LEDGERS,
     };
     let spend_params = SpendingLimitAccountParams {
         spending_limit: DAILY_BUDGET,
