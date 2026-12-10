@@ -255,15 +255,22 @@ export class ReinAgent {
    * Nothing here spends or changes state.
    */
   async status() {
+    // spendData() resolves to null for rules that attach only rein-policy
+    // v2 (rule 5): the native spending_limit policy is not installed there,
+    // and its budget lives in rein-policy v2's own fields instead.
     const [accountUsdc, merchantUsdc, agentXlm, spend, policy, rulesCount, ledger] = await Promise.all([
       this.usdcBalance(this.cfg.accountId),
       this.usdcBalance(this.merchantPublicKey()),
       this.xlmBalance(this.agent.publicKey()),
-      this.spendData(),
+      this.spendData().catch(() => null),
       this.policyData(),
       this.getRulesCount(),
       this.latestLedger(),
     ]);
+    // Budget source: native spending_limit when attached (rules 2/4),
+    // else rein-policy v2's own fields (rule 5). spendData() resolves
+    // (not rejects) to { error } when no native policy is installed.
+    const budget = spend && !spend.error ? spend : policy;
     return {
       accountId: this.cfg.accountId,
       agent: this.agent.publicKey(),
@@ -278,12 +285,12 @@ export class ReinAgent {
       perTxCapStroops: BigInt(policy.per_tx_cap),
       perTxCap: formatUsdc(policy.per_tx_cap),
       merchants: policy.merchants,
-      spendingLimitStroops: BigInt(spend.spending_limit),
-      spendingLimit: formatUsdc(spend.spending_limit),
-      periodLedgers: Number(spend.period_ledgers),
-      cachedTotalSpentStroops: BigInt(spend.cached_total_spent),
-      cachedTotalSpent: formatUsdc(spend.cached_total_spent),
-      spendHistory: spend.spending_history,
+      spendingLimitStroops: BigInt(budget.spending_limit),
+      spendingLimit: formatUsdc(budget.spending_limit),
+      periodLedgers: Number(budget.period_ledgers),
+      cachedTotalSpentStroops: BigInt(budget.cached_total_spent),
+      cachedTotalSpent: formatUsdc(budget.cached_total_spent),
+      spendHistory: budget.spending_history ?? [],
       rulesCount,
     };
   }
