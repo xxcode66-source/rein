@@ -32,16 +32,30 @@ Code quality 20. Only work done during the submission period is scored.
 
 | Limit | Enforced by | How |
 |---|---|---|
-| Daily budget | Native OZ `spending_limit` policy | Rolling window of 17,280 ledgers (~24h); cumulative `transfer` amounts; over-budget → rejected in `__check_auth` |
+| Daily budget | Custom `rein-policy` v2 (this repo) **and** native OZ `spending_limit` policy | Rolling window of 17,280 ledgers (~24h); cumulative `transfer` amounts; over-budget → rejected in `__check_auth`. The main agent rule attaches both (defense-in-depth); the x402 rule attaches **only** rein-policy v2, because the native policy emits a `spending_limit_enforced` event during `enforce` — see "No events on the payment path" below. |
 | Per-transaction cap | Custom `rein-policy` (this repo) | `amount > per_tx_cap` → rejected |
 | Merchant allowlist | Custom `rein-policy` | `transfer` destination not in the allowlist → rejected |
 | Asset allowlist | Rule scoping + `rein-policy` check | One `CallContract(token)` rule per allowed token; the policy re-checks the called contract is the rule's token |
 | Instant revoke | Owner removes the agent's rule / signer / policy | Every later agent payment fails authorization |
 | Agent cannot change its own limits | Construction | Policy management requires auth from the account itself, only satisfiable via the owner's Default rule |
 
-Daily budget is **rolling, not fixed UTC** — the native policy evicts
+Daily budget is **rolling, not fixed UTC** — the policy evicts
 entries older than `period_ledgers`, so budget frees up as the window
 rolls. There is no midnight reset. See `docs/ARCHITECTURE.md`.
+
+**No events on the payment path.** A policy attached to a rule that an
+x402 facilitator settles must publish **no contract event** while a
+payment is being authorized: facilitators validate the events in a
+payment simulation and reject any non-transfer contract event
+(`invalid_exact_stellar_payload_event_not_transfer`). The 2026-12-10
+probe proved it — the old `rein_policy_enforced` event plus the native
+`spending_limit_enforced` event both failed validation — so `rein-policy`
+v2 emits no event in `enforce`, and the x402 rule (id 5) attaches only
+rein-policy v2. The single-policy simulation then contains only the
+token's own `transfer` event, with minResourceFee 595,298 stroops (down
+from 712,974 with two policies). The fee is still far above the 50,000
+default ceiling — that is the remaining Phase 3 blocker; see
+`docs/DEPLOYMENTS.md` ("rein-policy v2 + x402 rule 5").
 
 ## Architecture
 
@@ -49,8 +63,8 @@ rolls. There is no midnight reset. See `docs/ARCHITECTURE.md`.
 flowchart TD
     Owner["Owner\n(passkey / Delegated key)"] -->|Default rule: management only| Acct["rein-account\nOZ Smart Account (C-address)"]
     Agent["Agent\n(Ed25519 key, untrusted)"] -->|CallContract(USDC) rule| Acct
-    Acct -->|__check_auth| SL["spending-limit-policy\n(native OZ: daily budget, rolling 24h)"]
-    Acct -->|__check_auth| RP["rein-policy (custom)\nper-tx cap + merchant allowlist + asset check"]
+    Acct -->|__check_auth| SL["spending-limit-policy\n(native OZ: daily budget, rolling 24h)\nmain rule only — emits an event,\nso it must stay off x402 rules"]
+    Acct -->|__check_auth| RP["rein-policy v2 (custom)\nper-tx cap + merchant allowlist + asset check\n+ rolling daily budget; NO event on the\npayment path"]
     Acct -->|transfer| USDC["Testnet USDC SAC\nCBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA"]
     USDC --> Merchant["Merchant\n(x402 / MPP endpoint, Phase 3)"]
 ```
@@ -67,9 +81,9 @@ dashboard records denials from facilitator/server responses).
 | Area | Status |
 |---|---|
 | Phase 0 — Research | Done (`docs/RESEARCH.md`) |
-| Phase 1 — Policy contract + tests + testnet deploy | **Done 2026-12-10**: contracts + 60 tests green + WASM built; deployed to testnet (account `CBSI23FBHGMJASQHFQCFBPEOJTNUMGPXQR6WTXWY63BZZ7VSJH362AYP`), funded with 50 USDC, live smoke test passed (approved 0.5 USDC payment + over-cap and unknown-merchant rejections). See `docs/DEPLOYMENTS.md`. Note: the Stellar CLI cannot reach testnet RPC from this VM, so deploy/smoke test go through the Node scripts (`@stellar/stellar-sdk` 17.4.0). |
+| Phase 1 — Policy contract + tests + testnet deploy | **Done 2026-12-10**: contracts + 76 tests green + WASM built; deployed to testnet (account `CBSI23FBHGMJASQHFQCFBPEOJTNUMGPXQR6WTXWY63BZZ7VSJH362AYP`), funded with 50 USDC, live smoke test passed (approved 0.5 USDC payment + over-cap and unknown-merchant rejections). See `docs/DEPLOYMENTS.md`. Note: the Stellar CLI cannot reach testnet RPC from this VM, so deploy/smoke test go through the Node scripts (`@stellar/stellar-sdk` 17.4.0). |
 | Phase 2 — Agent payments via CLI/script | **Done 2026-12-10**: reusable agent client in `agent/` (CLI + module, 16 unit tests); behaviors A–G demonstrated live on testnet through the client (approved 0.5 USDC tx `5b01dd0f...`, over-cap / unknown-merchant / disallowed-asset / over-budget / post-revoke / self-modification all rejected; budget drained to 10/10 USDC, account 39.5 USDC). One real bug found and fixed: two copies of the JS SDK broke auth — repo is now npm workspaces with a single hoisted SDK 17.4.0. See `docs/PHASE2.md`. Gate 2: **PASS**, no scope cut. |
-| Phase 3 — Merchant demo + x402 | Not started |
+| Phase 3 — Merchant demo + x402 | In progress: facilitator probe 2026-12-10 proved no hosted facilitator can settle yet (event + fee blockers). Event blocker fixed by rein-policy v2 + x402 rule 5 (single-policy simulation: only the `transfer` event, minResourceFee 595,298). Fee blocker open: 595,398 vs the 50,000 default ceiling. See `docs/DEPLOYMENTS.md`. |
 | Phase 4 — Docs + one-command demo | Partial (README/AGENTS.md exist; demo script is Phase 2+) |
 | Phase 5 — Dashboard | Not started |
 | Phase 6 — Polish + submit | Not started (submit Dec 27–28) |
@@ -232,11 +246,12 @@ cd contracts && stellar contract build
 cd contracts && cargo test
 ```
 
-Runs all contract unit tests — 60 tests green (rein-policy 29,
+Runs all contract unit tests — 76 tests green (rein-policy 45,
 rein-account 14, spending-limit-policy 17): behaviors A–G plus edge cases
 (exact cap / exact remaining budget, zero/negative amounts, replay
 accounting, concurrent payments racing the budget, window rollover,
-integer overflow, TTL handling). See `contracts/rein-policy/src/test.rs`.
+integer overflow, TTL handling, no-event-on-payment-path, history
+capacity). See `contracts/rein-policy/src/test.rs`.
 
 ### Deploy (testnet)
 
@@ -317,7 +332,7 @@ code.
 
 ```
 contracts/          Soroban workspace (Rust, SDK 28 + stellar-accounts 0.8.0)
-  rein-policy/      Custom Policy: per-tx cap + merchant allowlist + asset check
+  rein-policy/      Custom Policy: per-tx cap + merchant allowlist + asset check + rolling daily budget; NO event on the payment path (see README)
   rein-account/     Thin OZ smart-account contract (Default rule, __check_auth)
   spending-limit-policy/  Thin wrapper around OZ native spending_limit policy
 agent/              Agent client (Phase 2)

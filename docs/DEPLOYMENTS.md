@@ -18,6 +18,7 @@
 | Contract | Contract ID | WASM sha256 | Upload tx | Deploy tx |
 | --- | --- | --- | --- | --- |
 | rein-policy (custom: per-tx cap + merchant allowlist) | `CCH6TG4JIZ2D5JZLJYH3QABRDBXN36ZZWR4BDDWVQ3GWUDD24CPHXKJX` | `21e76dc30c93d8b7c85a378a0cfde7b61c6b817edf890a524338e22a146fd156` | `6a994afd0166932b599a1eed4a15e3372148850795bb8f30604d815138b24f71` | `ec0bba4659919de29fd0929c0a4c7263af311036ca29e190411fae31aaf90698` |
+| rein-policy **v2** (custom: per-tx cap + merchant allowlist + **rolling daily budget**, **no event on the payment path**) | `CBZ4SJU7K6ZJ64GJTIU4MWWSU55YHC5CEPPDXHEIZZQ6VV5U2KU6GDHY` | `9b558312cc5d9f2200889243b8aae16207c5e19f705556967d2270b4d33ea377` | `b87479bdbaf7e9c69d329044f23b88cd32c0c38ad74ffa483d40126bacd19000` | `981bd48cd5f58f3a29f19a817cd6289d1a950b0d3e23c3d9c466ca11a3cd5596` |
 | spending-limit-policy (OZ native spending_limit wrapper) | `CCRZ7MFWYVYD3GWFBIIKXBH4PJQXCGGMXAJ3FSFMVTFOVBRNGJFUITY7` | `d4a7ac5398f0950e4d00430115444630e73696f9634473bd503b80ef705c3f43` | `45b082fb817ae3d946863cbe4fa4f1c5eef9b1f04d396ccac2ae445943a96c4a` | `9ce24e309b25b7700046c401f0ef6f4133106ad0b6e5ddd2e78c467539cd1380` |
 | rein-account (OZ smart account) | `CBSI23FBHGMJASQHFQCFBPEOJTNUMGPXQR6WTXWY63BZZ7VSJH362AYP` | `cd088af889382e9a9e42315b4967a2dae98e4bcb901ff08df1b9dd064e169e6c` | `d4ba8c304a4d00a7bc0b16a0e1392ca7bc8b9c5f3910cbdcaeee49bdc47a73f2` | `42627c07965931d3067dbf6cf3aaca29b04afa2012cd4aec2c148a20ca615a4e` |
 
@@ -99,14 +100,74 @@ Full evidence: `docs/PHASE2.md`. Summary:
 export PATH="$HOME/.cargo/bin:$PATH"
 cd ~/workspace/rein
 npm install                          # once, at repo root (workspaces)
-cd contracts && cargo test           # 60 unit tests
+cd contracts && cargo test           # 76 unit tests
 cd ../agent && npm test              # 16 unit tests
 node ../agent/src/cli.mjs status     # read-only: balances, limits, spend
 node agent/phase2.mjs                # live A–G (spends USDC)
 # Contract IDs resolve on testnet (Lab / Horizon):
 #   https://horizon-testnet.stellar.org/accounts/CBSI23FBHGMJASQHFQCFBPEOJTNUMGPXQR6WTXWY63BZZ7VSJH362AYP
 # Re-run the checks:
-#   cd contracts && cargo test            # 60 unit tests
+#   cd contracts && cargo test            # 76 unit tests
 #   node scripts/deploy.mjs              # resumes from state, re-verifies policy data
 #   node scripts/smoke-test.mjs          # approved + rejected payment paths
 ```
+
+## rein-policy v2 + x402 rule 5 (2026-12-10)
+
+Why: the Phase 3 facilitator probe (`/tmp/x402-probe/probe-results.json`,
+rule 4, two policies) proved no hosted facilitator can settle a REIN
+payment. Two blockers: (1) **event** — the simulation emits
+`rein_policy_enforced` AND `spending_limit_enforced`, and every
+facilitator's validateSimulationEvents rejects any non-transfer contract
+event (OZ + AgentSmith: `invalid_exact_stellar_payload_event_not_transfer`;
+minResourceFee 712,974 stroops); (2) **fee** — 713,074 stroops vs the
+50,000 default ceiling (x402.org, exact message). v2 fixes blocker (1)
+and measures blocker (2) with one policy.
+
+What changed in v2 (commit `9bab801`, 76/76 contract tests green —
+rein-policy 45, rein-account 14, spending-limit-policy 17):
+- `enforce` publishes **no contract event** on the payment path.
+  Management calls still publish theirs (they never run during a payment).
+- `enforce` now also checks a **rolling daily budget** (same semantics as
+  OZ `spending_limit` v0.8.0: `(ledger, amount)` history + cached total,
+  evicted past `period_ledgers`, stored in the same `ReinPolicyData`
+  entry). New errors: `SpendingLimitExceeded` (3311),
+  `HistoryCapacityExceeded` (3312). `MAX_HISTORY_ENTRIES` is **813**, not
+  OZ's 815: this entry also carries the merchant allowlist, so 814 spends
+  serialize to 65,544 bytes — 8 over the 65,536 host limit (measured:
+  284 + 80/entry + ~140 framing); 813 is the largest that fits.
+- Owner-gated `set_spending_limit` (period fixed at install, like OZ).
+
+Deploy (script `scripts/deploy-rein-policy-v2.mjs`, commit `dac5550`):
+- rein-policy v2 `CBZ4SJU7K6ZJ64GJTIU4MWWSU55YHC5CEPPDXHEIZZQ6VV5U2KU6GDHY`,
+  WASM sha256 `9b558312cc5d9f2200889243b8aae16207c5e19f705556967d2270b4d33ea377`
+- Upload tx `b87479bdbaf7e9c69d329044f23b88cd32c0c38ad74ffa483d40126bacd19000`
+  (ledger 6179476), deploy tx
+  `981bd48cd5f58f3a29f19a817cd6289d1a950b0d3e23c3d9c466ca11a3cd5596`
+  (ledger 6179477, successful). Verified live: `get_policy_data` on v2
+  returns `HostError: Error(Contract, #3300)` NotInstalled before install.
+- v1 stays deployed and live on rules 2 and 4, untouched.
+
+Rule 5 — x402 rule, **rein-policy v2 only** (tx
+`516c8ddeddc6b613311e4c8f1881ee651b565cf517558153477bedfca6564ecf`,
+ledger 6179492, successful):
+- `x402-agent-v2`, CallContract(USDC), agent signer, `policies: [v2]` —
+  the native `spending_limit` policy is deliberately NOT attached (it
+  emits `spending_limit_enforced` during `enforce`).
+- Read back: `per_tx_cap = 10,000,000` (1 USDC),
+  `spending_limit = 100,000,000` (10 USDC), `period_ledgers = 17280`,
+  `merchants = [GBOZXOVEABPNOWARUIQNSZXIVOW4KPXJM442LZ5PEJKXBVV4YR5KHVM7]`,
+  `cached_total_spent = 0`, history empty.
+- Rules 2 and 4 read back unchanged (both old policies each); rules on
+  the account: 4 (ids 0, 2, 4, 5).
+
+Single-policy fee measurement (SIMULATE ONLY — nothing submitted, no
+USDC moved; evidence `/tmp/x402-probe/rule5-fee.json`):
+- 0.5 USDC payment under rule 5: **minResourceFee 595,298 stroops**
+  (595,398 with the 100-stroop inclusion fee), down 117,676 from the
+  two-policy 712,974.
+- **Contract events in the simulation: ONLY the `transfer` event** from
+  the USDC SAC — blocker (1) is fixed.
+- Blocker (2) is **still open**: 595,398 >> the 50,000 default ceiling.
+  The fee must come down (or be sponsored/negotiated) before a hosted
+  facilitator can settle — that is the remaining Phase 3 work.

@@ -25,7 +25,7 @@ not be scored — the risk is recorded and accepted by the owner.
 
 ```
 contracts/          Soroban workspace (Rust)
-  rein-policy/      Custom Policy: per-tx cap + merchant allowlist (+ asset check)
+  rein-policy/      Custom Policy: per-tx cap + merchant allowlist (+ asset check) + rolling daily budget; NO event on the payment path (see Rules below)
   rein-account/     Thin OZ smart-account contract (Default rule, __check_auth)
   spending-limit-policy/  Thin wrapper around OZ native spending_limit policy
 agent/              Agent client (Phase 2: CLI/script paying from the smart account)
@@ -108,6 +108,16 @@ cd agent && npm test   # 16 unit tests (offline)
 - **Mocked things are labeled MOCK** in code and README. No fake evidence:
   every contract ID / tx hash in the README and DEPLOYMENTS.md comes from a
   real testnet deployment.
+- **No events on the payment path.** A policy attached to a rule an x402
+  facilitator settles must publish **no contract event** inside `enforce`:
+  facilitators validate simulation events and reject any non-transfer
+  contract event (`invalid_exact_stellar_payload_event_not_transfer`,
+  proven by the 2026-12-10 probe). Management functions may still publish
+  events — they never run on the payment path. Consequences: the native
+  OZ `spending_limit` policy (which emits `spending_limit_enforced` in
+  `enforce`) must stay off x402 rules, and the daily budget for those
+  rules lives in `rein-policy` v2 instead. The x402 rule (id 5) attaches
+  only rein-policy v2.
 - **Keep the owner Default rule valid forever.** Removing the last rule that
   covers calls to the account itself locks the account permanently.
 - **Policy state lives in persistent storage with `extend_ttl` bumps.**
