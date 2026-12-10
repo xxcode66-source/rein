@@ -125,6 +125,59 @@ export function loadConfig(overrides = {}) {
   return Object.freeze(cfg);
 }
 
+/**
+ * Load the x402 rule configuration (Phase 3/4).
+ *
+ * Resolution (highest first): env REIN_X402_RULE_ID /
+ * REIN_POLICY_V2_CONTRACT_ID, repo-root .env, then
+ * scripts/.deploy-state.json (`x402` block, else the legacy
+ * `x402Rule5Id` + `contracts.reinPolicyV2` keys).
+ *
+ * The policy fallback `contracts.reinPolicy` is correct for a fresh
+ * `scripts/deploy.mjs` run: it deploys the current rein-policy source,
+ * which IS v2 (no event on the payment path). In the live repo the v2
+ * contract is deployed separately as `contracts.reinPolicyV2`, which
+ * wins over the v1 `contracts.reinPolicy`.
+ *
+ * @param {object} [overrides] - values that win over every other source
+ * @returns {{ ruleId: number, reinPolicyId: string }}
+ * @throws {Error} when a required value is missing
+ */
+export function loadX402Config(overrides = {}) {
+  const fileEnv = loadDotEnv(path.join(REPO_ROOT, '.env'));
+  const env = process.env;
+  const state = readJson(path.join(REPO_ROOT, 'scripts', '.deploy-state.json'));
+
+  const ruleIdRaw = pick(
+    env,
+    fileEnv,
+    'REIN_X402_RULE_ID',
+    state?.x402?.ruleId ?? state?.x402Rule5Id,
+  );
+  const reinPolicyId = pick(
+    env,
+    fileEnv,
+    'REIN_POLICY_V2_CONTRACT_ID',
+    state?.x402?.reinPolicyId ?? state?.contracts?.reinPolicyV2 ?? state?.contracts?.reinPolicy,
+  );
+
+  const cfg = {
+    ruleId: ruleIdRaw === undefined ? undefined : Number(ruleIdRaw),
+    reinPolicyId,
+    ...overrides,
+  };
+
+  const missing = [];
+  if (cfg.ruleId === undefined || Number.isNaN(cfg.ruleId)) missing.push('REIN_X402_RULE_ID');
+  if (!cfg.reinPolicyId) missing.push('REIN_POLICY_V2_CONTRACT_ID');
+  if (missing.length > 0) {
+    throw new Error(
+      `missing x402 config: ${missing.join(', ')} — run scripts/add-x402-rule.mjs first`,
+    );
+  }
+  return Object.freeze(cfg);
+}
+
 /** Redacted view of a config, safe to log. */
 export function redactConfig(cfg) {
   return {

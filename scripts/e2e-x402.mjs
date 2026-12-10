@@ -2,8 +2,13 @@
 //
 // Requires the merchant running (`node merchant/src/server.mjs`, default
 // port 3000) with its facilitator reachable (default: AgentSmith testnet,
-// no key). Uses the live x402 rule 5 (rein-policy v2 only, cap 1 USDC,
-// budget 10 USDC, merchant allowlisted).
+// no key). Uses the x402 rule from the deploy state (see
+// scripts/add-x402-rule.mjs): rein-policy v2 only, cap 1 USDC, budget
+// 10 USDC, merchant allowlisted. The rule ID and policy contract ID are
+// resolved by `loadX402Config` (env REIN_X402_RULE_ID /
+// REIN_POLICY_V2_CONTRACT_ID, .env, then scripts/.deploy-state.json) —
+// never hardcoded, so a fresh `scripts/deploy.mjs` + `add-x402-rule.mjs`
+// run works without editing this file.
 //
 // Steps:
 //   1. GET /api/premium with NO payment -> expect HTTP 402 + PAYMENT-REQUIRED.
@@ -14,20 +19,25 @@
 //      recorded verbatim.
 //   4. GET /api/free -> expect HTTP 200 (server sanity).
 //
-// Spends 0.50 USDC from rule 5's budget on step 2 only. Results are
-// written to /tmp/x402-probe/e2e-results.json (evidence, scratch) and
-// printed. Testnet only.
+// Spends 0.50 USDC from the x402 rule's budget on step 2 only. Results
+// are written to $E2E_RESULTS_FILE (default
+// /tmp/x402-probe/e2e-results.json, scratch) and printed. The process
+// exits non-zero unless every check in the summary passes — a denial
+// caused by an exhausted budget (not the cap) fails the demo, it is not
+// silently counted as the VIP case. Testnet only.
 //
 // Usage: node scripts/e2e-x402.mjs [merchant-base-url]
 //   e.g. node scripts/e2e-x402.mjs http://localhost:3000
 import fs from 'node:fs';
-import { loadConfig } from '../agent/src/config.mjs';
+import path from 'node:path';
+import { loadConfig, loadX402Config } from '../agent/src/config.mjs';
 import { ReinAgent } from '../agent/src/client.mjs';
 import { fetchWithX402 } from '../agent/src/x402.mjs';
 
-const V2_POLICY = 'CBZ4SJU7K6ZJ64GJTIU4MWWSU55YHC5CEPPDXHEIZZQ6VV5U2KU6GDHY';
+const RESULTS_FILE = process.env.E2E_RESULTS_FILE ?? '/tmp/x402-probe/e2e-results.json';
+const x402 = loadX402Config();
 const BASE = process.argv[2] ?? 'http://localhost:3000';
-const results = { startedAt: new Date().toISOString(), merchant: BASE, ruleId: 5 };
+const results = { startedAt: new Date().toISOString(), merchant: BASE, ruleId: x402.ruleId };
 
 function headerSummary(headers) {
   const out = {};
@@ -38,9 +48,9 @@ function headerSummary(headers) {
 }
 
 try {
-  const cfg = loadConfig({ agentRuleId: 5, reinPolicyId: V2_POLICY });
+  const cfg = loadConfig({ agentRuleId: x402.ruleId, reinPolicyId: x402.reinPolicyId });
   const agent = new ReinAgent(cfg);
-  console.log('agent smart account:', cfg.accountId, '| rule: 5 | merchant:', agent.merchantPublicKey());
+  console.log('agent smart account:', cfg.accountId, `| rule: ${x402.ruleId} | merchant:`, agent.merchantPublicKey());
 
   // Sanity: merchant up?
   const free = await fetch(`${BASE}/api/free`);
@@ -105,12 +115,28 @@ try {
     // A denial must carry NO transaction hash: the payment never settled.
     deniedHasTxHash: /[0-9a-f]{64}/.test(JSON.stringify(results.deniedVip.body)),
   };
+  // Fail loudly: a premium payment that did not settle (e.g. because the
+  // rule's budget was exhausted, not because the cap held) must not be
+  // mistaken for a passing demo.
+  const allOk =
+    results.summary.freeOk &&
+    results.summary.noPayment402 &&
+    results.summary.paidOk &&
+    results.summary.settleTx !== null &&
+    results.summary.deniedOk &&
+    !results.summary.deniedHasTxHash;
   console.log('\nSUMMARY:', JSON.stringify(results.summary, null, 2));
+  if (!allOk) {
+    console.log('\nE2E: FAILED — see SUMMARY above (paidOk requires a settle tx hash).');
+    process.exitCode = 1;
+  }
 } catch (e) {
   console.error('E2E ERROR:', e);
   results.fatalError = String(e?.stack ?? e).slice(0, 2000);
+  process.exitCode = 1;
 } finally {
   results.finishedAt = new Date().toISOString();
-  fs.writeFileSync('/tmp/x402-probe/e2e-results.json', JSON.stringify(results, null, 2));
-  console.log('results written to /tmp/x402-probe/e2e-results.json');
+  fs.mkdirSync(path.dirname(RESULTS_FILE), { recursive: true });
+  fs.writeFileSync(RESULTS_FILE, JSON.stringify(results, null, 2));
+  console.log(`results written to ${RESULTS_FILE}`);
 }
