@@ -40,6 +40,18 @@ const VIP_PRICE_STROOPS = '20000000'; // 2.00 USDC — above the agent's 1 USDC 
 
 function merchantPublicKey() {
   if (process.env.REIN_MERCHANT) return process.env.REIN_MERCHANT;
+  // Prefer the public key recorded in deploy state (Phase 6 security
+  // review): the identities file also holds the owner/agent secrets,
+  // and this process has no business opening it just to learn where
+  // payments should go.
+  try {
+    const state = JSON.parse(
+      fs.readFileSync(path.join(REPO_ROOT, 'scripts', '.deploy-state.json'), 'utf8'),
+    );
+    if (state.merchantPublicKey) return state.merchantPublicKey;
+  } catch {
+    // fall through to the identities file (pre-Phase-6 deployments)
+  }
   try {
     const identities = JSON.parse(
       fs.readFileSync(path.join(REPO_ROOT, 'scripts', '.deploy-identities.json'), 'utf8'),

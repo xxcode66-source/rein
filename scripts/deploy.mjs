@@ -191,6 +191,14 @@ async function main() {
   log(`owner:    ${owner.publicKey()}`);
   log(`agent:    ${agent.publicKey()}`);
   log(`merchant: ${merchant.publicKey()} (demo stand-in merchant wallet)`);
+  // Public keys in deploy state (Phase 6 security review): consumers
+  // that only need the merchant's PUBLIC key (merchant server, agent
+  // status) read it from here instead of opening the identities file
+  // that also holds the owner/agent secrets.
+  state.merchantPublicKey = merchant.publicKey();
+  state.agentPublicKey = agent.publicKey();
+  state.ownerPublicKey = owner.publicKey();
+  saveJson(STATE_FILE, state);
 
   if (!skipFund) {
     for (const [name, kp] of [['owner', owner], ['agent', agent], ['merchant', merchant]]) {

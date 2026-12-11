@@ -59,9 +59,19 @@ export class ReinAgent {
     return this.agent.publicKey();
   }
 
-  /** The demo merchant's public key, from env or the deploy identities file. */
+  /** The demo merchant's public key, from env, deploy state, or identities. */
   merchantPublicKey() {
     if (this.cfg.merchant) return this.cfg.merchant;
+    // Prefer the public key in deploy state over opening the identities
+    // file (which also holds owner/agent secrets) — Phase 6 review.
+    try {
+      const state = JSON.parse(
+        fs.readFileSync(path.join(REPO_ROOT, 'scripts', '.deploy-state.json'), 'utf8'),
+      );
+      if (state.merchantPublicKey) return state.merchantPublicKey;
+    } catch {
+      // fall through to the identities file (pre-Phase-6 deployments)
+    }
     try {
       const identities = JSON.parse(
         fs.readFileSync(path.join(REPO_ROOT, 'scripts', '.deploy-identities.json'), 'utf8'),
