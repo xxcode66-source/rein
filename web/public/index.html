@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>REIN — Agent Wallet with Real Limits</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div>
+    <h1>REIN <span>Agent Wallet with Real Limits</span></h1>
+    <p class="sub">Owner dashboard · Stellar testnet · limits enforced on-chain at payment time</p>
+  </div>
+  <button id="refresh" type="button">Refresh live state</button>
+</header>
+
+<section class="strip" id="strip" aria-label="Account summary">
+  <div><label>Smart account</label><strong class="mono" id="account-id">loading…</strong></div>
+  <div><label>Account USDC</label><strong id="account-usdc">—</strong></div>
+  <div><label>Merchant USDC</label><strong id="merchant-usdc">—</strong></div>
+  <div><label>Latest ledger</label><strong id="ledger">—</strong></div>
+  <div><label>Context rules</label><strong id="rules-count">—</strong></div>
+  <div><label>History</label><strong id="history-summary">—</strong></div>
+</section>
+
+<p class="notice" id="auth-notice">Loading auth status…</p>
+<p class="error" id="global-error" hidden></p>
+
+<main>
+  <section class="panel">
+    <div class="panel-head">
+      <h2>Agent rules &amp; limits</h2>
+      <p>Rolling budget: spend in the last 17,280 ledgers (~24h) counts; each entry leaves the window 17,280 ledgers after it was recorded. There is no fixed UTC reset.</p>
+    </div>
+    <div id="rules" class="rules">Loading rules from testnet…</div>
+  </section>
+
+  <section class="grid">
+    <div class="panel">
+      <div class="panel-head">
+        <h2>Passkey (Smart Account Kit)</h2>
+        <p>Create or connect a passkey-controlled smart account in this browser. This is a separate wallet from the REIN demo account above, whose owner signer is a Delegated key — management here still uses the labelled demo-only owner-key path.</p>
+      </div>
+      <p class="mono small" id="passkey-support">Checking WebAuthn support…</p>
+      <div class="row">
+        <input id="passkey-name" type="text" value="rein-owner" aria-label="Passkey user name">
+        <button id="passkey-create" type="button">Create passkey wallet</button>
+        <button id="passkey-connect" type="button">Connect passkey</button>
+        <button id="passkey-disconnect" type="button">Disconnect</button>
+      </div>
+      <pre id="passkey-output" class="output">No passkey action yet.</pre>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <h2>Revoke demo</h2>
+        <p>Creates a dedicated demo rule (cap 0.5 USDC, budget 1 USDC), pays 0.1 USDC, revokes it, then pays again to show the denial. Main and x402 rules are never revoked here.</p>
+      </div>
+      <div class="row">
+        <button id="demo-create" type="button">1. Create demo rule</button>
+        <button id="demo-pay" type="button">2. Pay 0.1 USDC</button>
+        <button id="demo-revoke" type="button" class="danger">3. Revoke demo rule</button>
+        <button id="demo-pay-after" type="button">4. Pay after revoke</button>
+      </div>
+      <pre id="demo-output" class="output">No demo action yet.</pre>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2>Payment history</h2>
+      <p>Allowed rows are live USDC transfer events from Soroban RPC with real tx hashes. Denied rows come from the denial log plus seeded Phase 1/2/3 evidence, labelled by source; denials have no tx hash.</p>
+    </div>
+    <div class="row filters">
+      <button type="button" data-filter="ALL" class="active">All</button>
+      <button type="button" data-filter="ALLOWED">Allowed</button>
+      <button type="button" data-filter="DENIED">Denied</button>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr>
+          <th>Time (UTC)</th><th>Outcome</th><th>Amount</th><th>To / merchant</th>
+          <th>Rule</th><th>Source</th><th>Tx / reason</th>
+        </tr></thead>
+        <tbody id="history-body"><tr><td colspan="7">Loading history…</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<footer>
+  Testnet only. Smart-account client kits have not completed a public audit; rein-policy is unaudited.
+  Every balance, limit, and tx hash on this page is read live from testnet or labelled by source.
+</footer>
+<script src="/passkey.bundle.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

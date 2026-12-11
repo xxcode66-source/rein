@@ -45,3 +45,8 @@ scripts/.deploy-state.json
 scripts/.smoke-results.json
 scripts/.phase2-results.json
 scripts/.fund-results.json
+
+# Dashboard runtime state (Phase 5): denial-history JSONL (public facts
+# only, but runtime data) + generated passkey bundle.
+web/.payment-history.jsonl
+web/public/passkey.bundle.js
