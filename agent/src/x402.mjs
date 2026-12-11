@@ -278,11 +278,13 @@ export async function settlePayment(facilitatorUrl, paymentPayload, paymentRequi
  * @param {number} [opts.ruleId] - context rule to pay under
  * @param {Function} [opts.fetchFn] - fetch implementation (default global fetch)
  * @param {Function} [opts.log] - log sink
+ * @param {Function} [opts.onDenial] - denial-history sink (Phase 5; denied
+ *   x402 attempts have no tx hash, so this log is their only record)
  * @returns {Promise<object>} { ok, status, body, ... } — see above
  */
 export async function fetchWithX402(
   url,
-  { agent, facilitatorUrl, ruleId, fetchFn = fetch, log = () => {} } = {},
+  { agent, facilitatorUrl, ruleId, fetchFn = fetch, log = () => {}, onDenial = null } = {},
 ) {
   if (!agent) throw new Error('fetchWithX402: agent is required');
   const first = await fetchFn(url);
@@ -321,6 +323,17 @@ export async function fetchWithX402(
       log,
     });
   } catch (e) {
+    onDenial?.({
+      source: 'x402-client',
+      stage: 'build-failed',
+      ruleId: ruleId ?? agent.cfg.agentRuleId,
+      amountStroops: BigInt(requirements.amount),
+      to: requirements.payTo,
+      merchant: requirements.payTo,
+      assetContract: requirements.asset,
+      kind: 'POLICY_DENIED',
+      reason: String(e?.message ?? e).slice(0, 1000),
+    });
     return {
       ok: false,
       stage: 'build-failed',
@@ -333,6 +346,17 @@ export async function fetchWithX402(
   const paid = await fetchFn(url, { headers: { 'PAYMENT-SIGNATURE': signature, 'X-PAYMENT': signature } });
   const paidBody = await paid.text();
   if (paid.status === 402) {
+    onDenial?.({
+      source: 'x402-client',
+      stage: 'denied',
+      ruleId: ruleId ?? agent.cfg.agentRuleId,
+      amountStroops: BigInt(requirements.amount),
+      to: requirements.payTo,
+      merchant: requirements.payTo,
+      assetContract: requirements.asset,
+      kind: 'POLICY_DENIED',
+      reason: 'merchant returned 402 after PAYMENT-SIGNATURE (facilitator verify rejected the payment)',
+    });
     return {
       ok: false,
       stage: 'denied',

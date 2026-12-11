@@ -37,7 +37,7 @@ export class PaymentDeniedError extends Error {
 export class ReinAgent {
   /**
    * @param {object} [config] - loadConfig() result; defaults to loadConfig()
-   * @param {object} [deps] - injectable for tests: { submit, buildTransfer, buildSetCap, log }
+   * @param {object} [deps] - injectable for tests: { submit, buildTransfer, buildSetCap, log, onDenial }
    */
   constructor(config = loadConfig(), deps = {}) {
     this.cfg = config;
@@ -49,6 +49,9 @@ export class ReinAgent {
     this.buildTransfer = deps.buildTransfer ?? this.defaultBuildTransfer.bind(this);
     this.buildSetCap = deps.buildSetCap ?? this.defaultBuildSetCap.bind(this);
     this.log = deps.log ?? (() => {});
+    // Phase 5: optional denial-history sink (agent/src/history.mjs).
+    // Denied payments have no tx hash, so this log is their only record.
+    this.onDenial = deps.onDenial ?? null;
   }
 
   /** The agent's public key (the Delegated signer on the agent rule). */
@@ -107,6 +110,17 @@ export class ReinAgent {
       return { ok: true, hash, to, amountStroops, assetContract };
     } catch (e) {
       const { kind, detail } = classifyDenial(e);
+      this.onDenial?.({
+        source: 'agent',
+        stage: 'payment',
+        ruleId: this.cfg.agentRuleId,
+        amountStroops,
+        to,
+        merchant: to,
+        assetContract,
+        kind,
+        reason: detail,
+      });
       throw new PaymentDeniedError(kind, detail);
     }
   }
@@ -171,6 +185,17 @@ export class ReinAgent {
       return { denied: false, tx: hash };
     } catch (e) {
       const { kind, detail } = classifyDenial(e);
+      this.onDenial?.({
+        source: 'agent',
+        stage: 'policy-change',
+        ruleId: this.cfg.agentRuleId,
+        amountStroops: BigInt(newCapStroops),
+        to: null,
+        merchant: null,
+        assetContract: this.cfg.reinPolicyId,
+        kind,
+        reason: `agent attempted to raise its own per-tx cap: ${detail}`,
+      });
       return { denied: true, kind, error: detail };
     }
   }

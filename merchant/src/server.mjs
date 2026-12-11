@@ -79,6 +79,49 @@ const resourceServer = new x402ResourceServer(facilitatorClient).register(
 const app = express();
 app.use(express.json());
 
+// Phase 5 denial history: a payment that reaches the merchant with a
+// PAYMENT-SIGNATURE header and still gets a 402 was rejected at
+// facilitator /verify — it has no tx hash, so this log is its only
+// record. (A payment denied by the on-chain policy usually never gets
+// this far: the x402 client fails to build it and logs the denial
+// itself — see agent/src/x402.mjs.) Set REIN_DENIAL_LOG to the same
+// JSONL path the dashboard reads to merge both sources. Unpaid 402s
+// (no signature header) are NOT denials and are not logged.
+const denialLogPath = process.env.REIN_DENIAL_LOG;
+const routePrices = { '/api/premium': PRICE_STROOPS, '/api/vip': VIP_PRICE_STROOPS };
+if (denialLogPath) {
+  app.use((req, res, next) => {
+    const hadSignature = Boolean(req.headers['payment-signature'] ?? req.headers['x-payment']);
+    res.on('finish', () => {
+      if (!hadSignature || res.statusCode !== 402 || !(req.path in routePrices)) return;
+      try {
+        fs.mkdirSync(path.dirname(path.resolve(denialLogPath)), { recursive: true });
+        fs.appendFileSync(
+          denialLogPath,
+          `${JSON.stringify({
+            at: new Date().toISOString(),
+            outcome: 'DENIED',
+            source: 'merchant',
+            stage: 'facilitator-verify',
+            ruleId: null,
+            amountStroops: routePrices[req.path],
+            to: payTo,
+            merchant: payTo,
+            assetContract: USDC_CONTRACT,
+            kind: 'POLICY_DENIED',
+            reason: `merchant returned 402 for ${req.path} after PAYMENT-SIGNATURE (facilitator verify rejected the payment)`,
+            txHash: null,
+          })}\n`,
+          'utf8',
+        );
+      } catch (e) {
+        console.error(`denial log write failed: ${String(e?.message ?? e).slice(0, 200)}`);
+      }
+    });
+    next();
+  });
+}
+
 app.get('/', (_req, res) => {
   res.json({
     name: 'REIN merchant demo (x402, Stellar testnet)',

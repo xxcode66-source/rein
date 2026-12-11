@@ -8,6 +8,7 @@ export { ReinOwner } from './owner.mjs';
 export { loadConfig, redactConfig, DEFAULTS } from './config.mjs';
 export { parseUsdcAmount, formatUsdc, USDC_DECIMALS } from './amounts.mjs';
 export { classifyDenial, isPolicyDenial, DenialKind } from './errors.mjs';
+export { appendDenialLog, readDenialLog, normalizeDenialEntry, denialLogger } from './history.mjs';
 export { submitAsSmartAccountOwner } from './auth.mjs';
 export {
   stripEnvelopeSignatures,

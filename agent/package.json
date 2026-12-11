@@ -7,7 +7,7 @@
   "name": "rein-agent",
   "private": true,
   "scripts": {
-    "check": "node --check src/config.mjs && node --check src/amounts.mjs && node --check src/errors.mjs && node --check src/auth.mjs && node --check src/client.mjs && node --check src/owner.mjs && node --check src/cli.mjs && node --check src/index.mjs && node --check src/x402.mjs && node --check demo.mjs && node --check phase2.mjs",
+    "check": "node --check src/config.mjs && node --check src/amounts.mjs && node --check src/errors.mjs && node --check src/history.mjs && node --check src/auth.mjs && node --check src/client.mjs && node --check src/owner.mjs && node --check src/cli.mjs && node --check src/index.mjs && node --check src/x402.mjs && node --check demo.mjs && node --check phase2.mjs",
     "demo": "node demo.mjs",
     "pay": "node src/cli.mjs pay",
     "status": "node src/cli.mjs status",

@@ -8,7 +8,11 @@
 //
 // Used by the Phase 2 runner for the revoke test (F): a second agent
 // rule is added, exercised, then removed — the main agent rule (id 2)
-// is never touched by these operations. Testnet only.
+// is never touched by these operations. Phase 5 adds the policy setters
+// the dashboard uses (per-tx cap, daily budget, merchant allowlist).
+// Every setter goes through the same account self-auth flow; callers
+// verify the change by reading the policy data back on-chain.
+// Testnet only.
 
 import * as StellarSdk from '@stellar/stellar-sdk';
 import { submitAsSmartAccountOwner } from './auth.mjs';
@@ -142,6 +146,118 @@ export class ReinOwner {
       log: this.log,
     });
     return { ruleId: extractRuleId(getTransaction), hash };
+  }
+
+  /** Read a context rule exactly as stored (management calls need the struct). */
+  async getContextRule(ruleId) {
+    const account = await this.accountClient();
+    const res = await (await account.get_context_rule({ context_rule_id: ruleId })).simulate();
+    return res.result;
+  }
+
+  /** Contract client for a policy contract, sourced by the owner key. */
+  async policyClient(policyId) {
+    return StellarSdk.contract.Client.from({
+      contractId: policyId,
+      rpcUrl: this.cfg.rpcUrl,
+      networkPassphrase: this.cfg.networkPassphrase,
+      publicKey: this.owner.publicKey(),
+    });
+  }
+
+  /** Submit one owner management call through account self-auth. */
+  async submitManagement(assembled) {
+    const { hash } = await this.submit({
+      server: this.server,
+      networkPassphrase: this.cfg.networkPassphrase,
+      signerKeypair: this.owner,
+      accountId: this.cfg.accountId,
+      assembled,
+      log: this.log,
+    });
+    return { hash };
+  }
+
+  /**
+   * Set the per-transaction cap on a rule's rein-policy (v1 or v2 — both
+   * expose set_per_tx_cap). Owner-only on-chain.
+   *
+   * @param {object} opts
+   * @param {number} opts.ruleId
+   * @param {string} opts.policyId - the rein-policy contract on the rule
+   * @param {bigint} opts.newCapStroops - must be > 0 (contract enforces)
+   * @returns {Promise<{ hash: string }>}
+   */
+  async setPerTxCap({ ruleId, policyId, newCapStroops }) {
+    const [rule, policy] = await Promise.all([
+      this.getContextRule(ruleId),
+      this.policyClient(policyId),
+    ]);
+    const assembled = await policy.set_per_tx_cap({
+      new_cap: BigInt(newCapStroops),
+      context_rule: rule,
+      smart_account: this.cfg.accountId,
+    });
+    return this.submitManagement(assembled);
+  }
+
+  /**
+   * Set the rolling daily budget on one budget policy. Which contract
+   * holds the budget depends on the rule: the native spending-limit
+   * policy (main rule), rein-policy v2 (x402 rule), or both (fresh
+   * deployments attach both) — the caller sets each attached budget
+   * policy so they can never disagree. Period is fixed at install.
+   *
+   * @param {object} opts
+   * @param {number} opts.ruleId
+   * @param {string} opts.policyId - native spending-limit or rein-policy v2
+   * @param {bigint} opts.newLimitStroops - must be > 0 (contract enforces)
+   * @returns {Promise<{ hash: string }>}
+   */
+  async setSpendingLimit({ ruleId, policyId, newLimitStroops }) {
+    const [rule, policy] = await Promise.all([
+      this.getContextRule(ruleId),
+      this.policyClient(policyId),
+    ]);
+    const assembled = await policy.set_spending_limit({
+      new_limit: BigInt(newLimitStroops),
+      context_rule: rule,
+      smart_account: this.cfg.accountId,
+    });
+    return this.submitManagement(assembled);
+  }
+
+  /** Add a merchant to a rule's rein-policy allowlist. Owner-only. */
+  async addMerchant({ ruleId, policyId, merchant }) {
+    const [rule, policy] = await Promise.all([
+      this.getContextRule(ruleId),
+      this.policyClient(policyId),
+    ]);
+    const assembled = await policy.add_merchant({
+      merchant,
+      context_rule: rule,
+      smart_account: this.cfg.accountId,
+    });
+    return this.submitManagement(assembled);
+  }
+
+  /**
+   * Remove a merchant from a rule's rein-policy allowlist. Owner-only.
+   * Removing the last merchant locks the rule (no payment can pass the
+   * allowlist) until another merchant is added — the contract allows it,
+   * the dashboard warns before doing it.
+   */
+  async removeMerchant({ ruleId, policyId, merchant }) {
+    const [rule, policy] = await Promise.all([
+      this.getContextRule(ruleId),
+      this.policyClient(policyId),
+    ]);
+    const assembled = await policy.remove_merchant({
+      merchant,
+      context_rule: rule,
+      smart_account: this.cfg.accountId,
+    });
+    return this.submitManagement(assembled);
   }
 
   /**
