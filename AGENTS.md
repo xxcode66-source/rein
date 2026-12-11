@@ -31,9 +31,9 @@ contracts/          Soroban workspace (Rust)
 agent/              Agent client (Phase 2: CLI/script paying from the smart account) + x402 client (Phase 3: src/x402.mjs)
 merchant/           Merchant demo API (Phase 3: x402 endpoint, /api/premium + /api/vip)
 facilitator/        Self-hosted x402 facilitator, raised fee ceiling (Phase 3 fallback)
-web/                Dashboard (Phase 5: passkey login, policy, budget, revoke — not yet created)
+web/                Owner dashboard (Phase 5: live policy/budget/history, passkey panel, revoke demo)
 scripts/            Deploy + demo scripts (deploy.mjs, add-x402-rule.mjs, demo.sh, e2e-x402.mjs, ...)
-docs/               ARCHITECTURE.md, RESEARCH.md, DEPLOYMENTS.md, PHASE2.md, PHASE3.md, PHASE4.md
+docs/               ARCHITECTURE.md, RESEARCH.md, DEPLOYMENTS.md, PHASE2.md, PHASE3.md, PHASE4.md, PHASE5.md
 ```
 
 ## Versions (pinned — do not bump without recording why)
@@ -47,7 +47,7 @@ docs/               ARCHITECTURE.md, RESEARCH.md, DEPLOYMENTS.md, PHASE2.md, PHA
   runs on Protocol 30 testnet regardless.
 - JavaScript SDK **17.4.0**, Node **>= 22.12** (this VM: Node v24.22.1).
   **The repo is an npm workspaces monorepo (root `package.json`,
-  workspaces `agent` + `scripts` + `merchant` + `facilitator`); the SDK
+  workspaces `agent` + `scripts` + `merchant` + `facilitator` + `web`); the SDK
   is hoisted ONCE to the repo root `node_modules`. Never install
   `@stellar/stellar-sdk` inside a subdirectory: two copies break
   smart-account auth (js-xdr objects from one copy fail the other
@@ -93,7 +93,7 @@ node scripts/deploy.mjs
 # 5. Agent client (Phase 2): pay from the smart account
 node agent/src/cli.mjs status
 node agent/src/cli.mjs pay --to <G-address> --amount 0.5
-cd agent && npm test   # 23 unit tests (offline)
+cd agent && npm test   # 24 unit tests (offline)
 
 # 6. Demo (Phase 4; one command, see README.md "How to run")
 ./scripts/demo.sh
@@ -108,9 +108,14 @@ cd agent && npm test   # 23 unit tests (offline)
 NODE_USE_ENV_PROXY=1 node merchant/src/server.mjs   # terminal 1
 NODE_USE_ENV_PROXY=1 node scripts/e2e-x402.mjs http://localhost:3000  # terminal 2
 
-# 8. Checks (no JS formatter is configured in this repo; the checks are
+# 8. Owner dashboard (Phase 5; localhost only — management endpoints sign
+#    server-side with the testnet owner key, MOCK/demo-only auth)
+npm run dashboard   # http://localhost:4173 (NODE_USE_ENV_PROXY=1 on this VM)
+cd web && npm test  # 11 unit tests (budget math + history)
+
+# 9. Checks (no JS formatter is configured in this repo; the checks are
 #    node --check per workspace + cargo fmt for Rust)
-cd agent && npm run check && cd ../merchant && npm run check && cd ../facilitator && npm run check
+cd agent && npm run check && cd ../merchant && npm run check && cd ../facilitator && npm run check && cd ../web && npm run check
 cd ../contracts && cargo fmt --check   # run from inside contracts/ (the root Cargo.toml is a virtual manifest)
 ```
 
