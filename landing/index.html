@@ -71,8 +71,10 @@ section.chapter{padding-top:84px;padding-bottom:84px}
 .sidenote{font-family:var(--sans);font-size:13.5px;line-height:1.65;color:var(--ink-2);border-top:2px solid var(--ink);padding-top:10px;max-width:680px;margin-top:36px}
 .sidenote b{color:var(--ink)}
 code{font-family:var(--mono);font-size:.86em;background:var(--paper-2);padding:1px 6px;border-radius:3px;white-space:nowrap}
-.reveal{opacity:0;transform:translateY(18px);transition:opacity .7s ease,transform .7s ease}
-.reveal.in{opacity:1;transform:none}
+.reveal{transition:opacity .7s ease,transform .7s ease}
+.js .reveal{opacity:0;transform:translateY(18px)}
+.js .reveal.in{opacity:1;transform:none}
+@media print{ .js .reveal{opacity:1!important;transform:none!important} .step{opacity:1!important} #progress{display:none} }
 
 /* big equation */
 .equation{border-top:3px solid var(--ink);border-bottom:1px solid var(--hair);padding:40px 0;margin:48px 0;display:grid;grid-template-columns:1fr auto 1fr;gap:24px;align-items:center;text-align:center}
@@ -111,7 +113,8 @@ code{font-family:var(--mono);font-size:.86em;background:var(--paper-2);padding:1
 .budgetbar i{position:absolute;inset:0 auto 0 0;background:#16150f;transition:width .6s ease}
 .budgetbar.over i{background:#c9331b}
 .budgetlab{display:flex;justify-content:space-between;font-size:11.5px;color:#6d6a5c}
-.stamp{position:absolute;right:18px;top:96px;font-family:var(--sans);font-weight:700;font-size:21px;letter-spacing:.14em;padding:5px 14px;border:3px solid currentColor;border-radius:4px;transform:rotate(-9deg);text-transform:uppercase;transition:color .3s ease}
+.amt-row{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.stamp{flex:none;font-family:var(--sans);font-weight:700;font-size:21px;letter-spacing:.14em;padding:5px 14px;border:3px solid currentColor;border-radius:4px;transform:rotate(-9deg);text-transform:uppercase;transition:color .3s ease}
 .stamp.ok{color:#14663e} .stamp.no{color:#c9331b}
 .receipt .r-foot{border-top:1px dashed #b9b5a6;margin-top:18px;padding-top:12px;font-size:12px;color:#6d6a5c;line-height:1.7;word-break:break-all}
 @media(max-width:900px){
@@ -119,7 +122,7 @@ code{font-family:var(--mono);font-size:.86em;background:var(--paper-2);padding:1
   .sticky{top:12px;z-index:5;order:-1}
   .receipt{padding:16px 18px 14px;font-size:12.5px}
   .receipt .amt{font-size:30px;margin:8px 0 0}
-  .stamp{top:64px;font-size:16px}
+  .stamp{font-size:15px;padding:4px 10px}
   .step{min-height:62vh}
   .cover-grid{grid-template-columns:1fr}
 }
@@ -174,7 +177,7 @@ input[type=range]{width:100%;accent-color:var(--red);height:36px;cursor:pointer}
 
 /* colophon */
 .colophon{padding-top:72px;padding-bottom:96px}
-.cmd{background:var(--ink);color:var(--paper);font-family:var(--mono);font-size:15px;padding:22px 24px;margin:32px 0;overflow-x:auto;white-space:nowrap}
+.cmd{background:var(--ink);color:var(--paper);font-family:var(--mono);font-size:15px;padding:22px 24px;margin:32px 0;overflow-wrap:anywhere}
 .cmd .c{opacity:.55}
 .stats{display:grid;grid-template-columns:repeat(4,1fr);border-top:3px solid var(--ink);margin-top:44px}
 .stats .s{padding:22px 20px 6px 0}
@@ -272,19 +275,19 @@ footer{border-top:3px solid var(--ink);padding-top:26px;padding-bottom:44px;font
 
   <div class="scrolly">
     <div class="steps" id="steps">
-      <article class="step" data-amt="0.50" data-to="allowlisted merchant" data-asset="USDC" data-spent="10" data-verdict="ok" data-stamp="Approved" data-foot="tx 5b01dd0f…7418 · settled on testnet">
+      <article class="step" data-amt="0.50" data-to="allowlisted merchant" data-asset="USDC" data-spent="5" data-verdict="ok" data-stamp="Approved" data-foot="tx 5b01dd0f…7418 · settled on testnet">
         <div class="tag">ATTEMPT A — THE HONEST PAYMENT</div>
         <h3>The agent pays for what it needs</h3>
         <p>Half a dollar to the allowlisted merchant, well under the 1 USDC cap, budget untouched. The policies pass, the transfer executes, and there is a real transaction hash to show for it. This is the whole point: inside the rules, the agent needs no one's permission.</p>
         <div class="verdict-line ok">✓ Approved — settled</div>
       </article>
-      <article class="step" data-amt="0.50" data-to="unknown address" data-asset="USDC" data-spent="10" data-verdict="no" data-stamp="Denied" data-foot="no transaction exists — destination not allowlisted">
+      <article class="step" data-amt="0.50" data-to="unknown address" data-asset="USDC" data-spent="5" data-verdict="no" data-stamp="Denied" data-foot="no transaction exists — destination not allowlisted">
         <div class="tag">ATTEMPT B — THE STRANGER</div>
         <h3>A modest payment, to the wrong place</h3>
         <p>This is the prompt-injection shape: a small, plausible amount — to an address the owner never approved. Amount checks alone would wave it through. The merchant allowlist doesn't care how small it is; the destination isn't on the list, so it doesn't happen.</p>
         <div class="verdict-line no">✕ Denied — merchant not allowlisted</div>
       </article>
-      <article class="step" data-amt="2.00" data-to="allowlisted merchant" data-asset="USDC" data-spent="10" data-verdict="no" data-stamp="Denied" data-foot="no transaction exists — denied in __check_auth">
+      <article class="step" data-amt="2.00" data-to="allowlisted merchant" data-asset="USDC" data-spent="5" data-verdict="no" data-stamp="Denied" data-foot="no transaction exists — denied in __check_auth">
         <div class="tag">ATTEMPT C — OVER THE CAP</div>
         <h3>Twice the per-payment cap</h3>
         <p>Same merchant, same asset, plenty of budget left — but 2 USDC exceeds the 1 USDC per-payment cap. The policy panics during authorization and the transaction never executes. Note what a denial looks like on-chain: nothing. There is no failed transaction to find, because the payment was never authorized.</p>
@@ -296,7 +299,7 @@ footer{border-top:3px solid var(--ink);padding-top:26px;padding-bottom:44px;font
         <p>Suppose the attacker is patient and stays under every cap. It doesn't matter: the rolling budget is cumulative. Nine payments of exactly 1 USDC — each one legal, each one at the cap — took the budget from 0.5 to 10 USDC. The tenth was refused. Patience buys the attacker nothing beyond the budget.</p>
         <div class="verdict-line no">✕ Denied — daily budget exhausted</div>
       </article>
-      <article class="step" data-amt="0.50" data-to="allowlisted merchant" data-asset="native XLM" data-spent="10" data-verdict="no" data-stamp="Denied" data-foot="no transaction exists — rule covers USDC only">
+      <article class="step" data-amt="0.50" data-to="allowlisted merchant" data-asset="native XLM" data-spent="100" data-verdict="no" data-stamp="Denied" data-foot="no transaction exists — rule covers USDC only">
         <div class="tag">ATTEMPT E — THE WRONG ASSET</div>
         <h3>Right merchant, wrong token</h3>
         <p>The agent's rule covers exactly one contract: the USDC token. Asking it to move native XLM instead isn't a payment the account knows how to authorize — and the policy independently re-checks that the called contract is the rule's token.</p>
@@ -308,7 +311,7 @@ footer{border-top:3px solid var(--ink);padding-top:26px;padding-bottom:44px;font
         <p>A second agent was given its own rule and paid 0.50 USDC successfully. The owner removed the rule, and the identical payment was attempted again. Denied — while the main agent rule stayed untouched. Revocation isn't a request to the agent to stop — the authorization path itself is gone.</p>
         <div class="verdict-line no">✕ Denied — rule revoked</div>
       </article>
-      <article class="step" data-amt="—" data-to="its own policy" data-asset="cap → 100 USDC" data-spent="30" data-verdict="no" data-stamp="Denied" data-foot="cap read back unchanged at 1 USDC">
+      <article class="step" data-amt="—" data-unit="" data-to="its own policy" data-asset="cap → 100 USDC" data-spent="30" data-verdict="no" data-stamp="Denied" data-foot="cap read back unchanged at 1 USDC">
         <div class="tag">ATTEMPT G — THE COUP</div>
         <h3>The agent tries to raise its own cap</h3>
         <p>The final move: if the limits are the problem, change the limits. But policy management requires authorization from the account itself, which only the owner's Default rule can satisfy. The agent's rule cannot even express the call. The cap was read back afterwards, unchanged at 1 USDC.</p>
@@ -319,13 +322,15 @@ footer{border-top:3px solid var(--ink);padding-top:26px;padding-bottom:44px;font
     <div class="sticky">
       <div class="receipt" aria-live="polite">
         <div class="r-head"><span>REIN · payment attempt</span><span>testnet</span></div>
-        <div class="stamp ok" id="r-stamp">Approved</div>
-        <div class="amt"><span id="r-amt">0.50</span> <small>USDC</small></div>
+        <div class="amt-row">
+          <div class="amt"><span id="r-amt">0.50</span> <small id="r-unit">USDC</small></div>
+          <div class="stamp ok" id="r-stamp">Approved</div>
+        </div>
         <div class="r-row"><span class="k">to</span><span class="v" id="r-to">allowlisted merchant</span></div>
         <div class="r-row"><span class="k">asset</span><span class="v" id="r-asset">USDC</span></div>
         <div class="r-row"><span class="k">cap</span><span class="v">1.00 USDC</span></div>
-        <div class="budgetbar" id="r-bar"><i id="r-fill" style="width:10%"></i></div>
-        <div class="budgetlab"><span>rolling budget</span><span id="r-spent">1.0 / 10 USDC</span></div>
+        <div class="budgetbar" id="r-bar"><i id="r-fill" style="width:5%"></i></div>
+        <div class="budgetlab"><span>rolling budget</span><span id="r-spent">0.5 / 10 USDC</span></div>
         <div class="r-foot" id="r-foot">tx 5b01dd0f…7418 · settled on testnet</div>
       </div>
     </div>
@@ -350,11 +355,11 @@ footer{border-top:3px solid var(--ink);padding-top:26px;padding-bottom:44px;font
   </div>
 
   <div class="evidence reveal">
-    <div class="e"><div class="what">Premium content, paid via AgentSmith<span>0.50 USDC · end-to-end x402 · 200 OK</span></div><a class="hash" href="https://horizon-testnet.stellar.org/transactions/23e735a999bb05666c3ea062b3ecc43d2fcfb90d8c0481639f7a811e7f7dd8d0">23e735a9…d8d0 ↗</a></div>
-    <div class="e"><div class="what">Settled via OpenZeppelin Channels<span>hosted facilitator · /verify + /settle</span></div><a class="hash" href="https://horizon-testnet.stellar.org/transactions/e0c7642786490a509597bc75a8fec607e18847bf6224e76855ddc3d4f34a45e6">e0c76427…5e6 ↗</a></div>
-    <div class="e"><div class="what">Settled via AgentSmith<span>hosted facilitator · /verify + /settle</span></div><a class="hash" href="https://horizon-testnet.stellar.org/transactions/fe1f31310e5f486d2cce28f37b05cb22731a0c00b607bbaab6baebea6290795f">fe1f3131…95f ↗</a></div>
+    <div class="e"><div class="what">Premium content, paid via AgentSmith<span>0.50 USDC · end-to-end x402 · 200 OK</span></div><a class="hash" target="_blank" rel="noopener noreferrer" href="https://horizon-testnet.stellar.org/transactions/23e735a999bb05666c3ea062b3ecc43d2fcfb90d8c0481639f7a811e7f7dd8d0">23e735a9…d8d0 ↗</a></div>
+    <div class="e"><div class="what">Settled via OpenZeppelin Channels<span>hosted facilitator · /verify + /settle</span></div><a class="hash" target="_blank" rel="noopener noreferrer" href="https://horizon-testnet.stellar.org/transactions/e0c7642786490a509597bc75a8fec607e18847bf6224e76855ddc3d4f34a45e6">e0c76427…5e6 ↗</a></div>
+    <div class="e"><div class="what">Settled via AgentSmith<span>hosted facilitator · /verify + /settle</span></div><a class="hash" target="_blank" rel="noopener noreferrer" href="https://horizon-testnet.stellar.org/transactions/fe1f31310e5f486d2cce28f37b05cb22731a0c00b607bbaab6baebea6290795f">fe1f3131…95f ↗</a></div>
     <div class="e"><div class="what">The VIP endpoint, 2 USDC<span>over the per-payment cap · denied in simulation</span></div><span class="none">no tx — by design</span></div>
-    <div class="e"><div class="what">Final verification run<span>one-command demo · ledger 6194061</span></div><a class="hash" href="https://horizon-testnet.stellar.org/transactions/792be9c928b90e2c07024996195707a52ab1131f522a2e2f549b746ae0a2dfa9">792be9c9…fa9 ↗</a></div>
+    <div class="e"><div class="what">Final verification run<span>one-command demo · ledger 6194061</span></div><a class="hash" target="_blank" rel="noopener noreferrer" href="https://horizon-testnet.stellar.org/transactions/792be9c928b90e2c07024996195707a52ab1131f522a2e2f549b746ae0a2dfa9">792be9c9…fa9 ↗</a></div>
   </div>
 </section>
 
@@ -455,7 +460,7 @@ footer{border-top:3px solid var(--ink);padding-top:26px;padding-bottom:44px;font
       <div class="s"><div class="v">7/7</div><div class="l">Behaviors A–G, live on testnet</div></div>
     </div>
     <div class="contracts">
-      <div><b>Smart account</b>&nbsp; <a href="https://horizon-testnet.stellar.org/accounts/CBSI23FBHGMJASQHFQCFBPEOJTNUMGPXQR6WTXWY63BZZ7VSJH362AYP">CBSI23FBHGMJASQHFQCFBPEOJTNUMGPXQR6WTXWY63BZZ7VSJH362AYP</a></div>
+      <div><b>Smart account</b>&nbsp; <a target="_blank" rel="noopener noreferrer" href="https://horizon-testnet.stellar.org/accounts/CBSI23FBHGMJASQHFQCFBPEOJTNUMGPXQR6WTXWY63BZZ7VSJH362AYP">CBSI23FBHGMJASQHFQCFBPEOJTNUMGPXQR6WTXWY63BZZ7VSJH362AYP</a></div>
       <div><b>rein-policy v2</b>&nbsp; CBZ4SJU7K6ZJ64GJTIU4MWWSU55YHC5CEPPDXHEIZZQ6VV5U2KU6GDHY</div>
       <div><b>spending-limit</b>&nbsp; CCRZ7MFWYVYD3GWFBIIKXBH4PJQXCGGMXAJ3FSFMVTFOVBRNGJFUITY7</div>
       <div><b>Network</b>&nbsp; Stellar testnet · Protocol 30 · testnet USDC, 7 decimals</div>
@@ -473,6 +478,7 @@ footer{border-top:3px solid var(--ink);padding-top:26px;padding-bottom:44px;font
 (function(){
   "use strict";
   var reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  document.documentElement.classList.add("js");
 
   /* reading progress */
   var bar = document.getElementById("progress");
@@ -484,24 +490,43 @@ footer{border-top:3px solid var(--ink);padding-top:26px;padding-bottom:44px;font
   document.addEventListener("scroll", onScroll, {passive:true});
   onScroll();
 
-  /* reveals */
-  var revealIO = new IntersectionObserver(function(entries){
-    entries.forEach(function(e){ if(e.isIntersecting){ e.target.classList.add("in"); revealIO.unobserve(e.target); } });
-  }, {threshold: 0.12});
-  document.querySelectorAll(".reveal").forEach(function(el){
-    if(reduced){ el.classList.add("in"); } else { revealIO.observe(el); }
-  });
+  /* reveals — anything at or above the fold counts, so jumping or
+     fast-scrolling past a chapter never leaves it invisible */
+  var revealEls = Array.prototype.slice.call(document.querySelectorAll(".reveal"));
+  function revealPassed(){
+    var limit = window.innerHeight * 0.94;
+    revealEls = revealEls.filter(function(el){
+      if(el.getBoundingClientRect().top < limit){ el.classList.add("in"); return false; }
+      return true;
+    });
+  }
+  if(reduced || !("IntersectionObserver" in window)){
+    revealEls.forEach(function(el){ el.classList.add("in"); });
+    revealEls = [];
+  } else {
+    var revealIO = new IntersectionObserver(function(entries){
+      entries.forEach(function(e){
+        if(e.isIntersecting){ e.target.classList.add("in"); revealIO.unobserve(e.target); }
+      });
+    }, {threshold: 0, rootMargin: "0px 0px -6% 0px"});
+    revealEls.forEach(function(el){ revealIO.observe(el); });
+    document.addEventListener("scroll", revealPassed, {passive:true});
+    window.addEventListener("resize", revealPassed);
+    revealPassed();
+  }
 
   /* scrolly receipt */
   var rAmt = document.getElementById("r-amt"), rTo = document.getElementById("r-to"),
       rAsset = document.getElementById("r-asset"), rStamp = document.getElementById("r-stamp"),
       rFill = document.getElementById("r-fill"), rBar = document.getElementById("r-bar"),
-      rSpent = document.getElementById("r-spent"), rFoot = document.getElementById("r-foot");
+      rSpent = document.getElementById("r-spent"), rFoot = document.getElementById("r-foot"),
+      rUnit = document.getElementById("r-unit");
   var steps = Array.prototype.slice.call(document.querySelectorAll(".step"));
   function showStep(step){
     steps.forEach(function(s){ s.classList.toggle("active", s === step); });
     var d = step.dataset;
     rAmt.textContent = d.amt;
+    rUnit.textContent = d.unit === undefined ? "USDC" : d.unit;
     rTo.textContent = d.to;
     rAsset.textContent = d.asset;
     rStamp.textContent = d.stamp;
