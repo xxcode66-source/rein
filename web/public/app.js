@@ -20,8 +20,8 @@ function short(addr) {
 }
 async function api(path, options = {}) {
   const res = await fetch(path, {
-    headers: { 'Content-Type': 'application/json' },
     ...options,
+    headers: { 'Content-Type': 'application/json', 'x-rein-dashboard': '1', ...(options.headers ?? {}) },
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body.error ?? `${path} failed: ${res.status}`);

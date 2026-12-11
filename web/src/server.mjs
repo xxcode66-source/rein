@@ -22,6 +22,37 @@ const host = process.env.REIN_DASHBOARD_HOST ?? '127.0.0.1';
 const chain = new DashboardChain({ denialLogPath });
 const app = express();
 app.use(express.json());
+
+// CSRF / DNS-rebinding guard (Phase 6 security review): management
+// endpoints are unauthenticated (MOCK/demo-only owner-key signing), so
+// a web page the owner visits must not be able to drive them. Two
+// checks, both cheap:
+//   1. Host must be a loopback name — blunts DNS rebinding, where an
+//      attacker domain resolves to 127.0.0.1 but keeps its own Host.
+//   2. Mutating requests must carry the custom `x-rein-dashboard`
+//      header. A cross-origin page cannot set custom headers without a
+//      CORS preflight, and this server sends no CORS headers, so the
+//      preflight fails and the request never arrives. (Bodyless POSTs
+//      like /api/demo/revoke would otherwise be triggerable by a plain
+//      cross-origin form/fetch.)
+// This is a demo-grade mitigation, not authentication: anything already
+// running on this machine can still call the API. Keep it on localhost.
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
+app.use((req, res, next) => {
+  const hostHeader = String(req.headers.host ?? '');
+  const hostname = hostHeader.startsWith('[')
+    ? hostHeader.slice(0, hostHeader.indexOf(']') + 1)
+    : hostHeader.split(':')[0];
+  if (!LOOPBACK_HOSTS.has(hostname)) {
+    return res.status(403).json({ error: 'dashboard is loopback-only (bad Host header)' });
+  }
+  if (req.method !== 'GET' && req.method !== 'HEAD' && req.headers['x-rein-dashboard'] !== '1') {
+    return res
+      .status(403)
+      .json({ error: 'missing x-rein-dashboard header (CSRF guard — use the dashboard UI)' });
+  }
+  return next();
+});
 app.use(express.static(path.join(here, '..', 'public')));
 
 const wrap = (fn) => async (req, res) => {

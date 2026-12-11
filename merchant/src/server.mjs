@@ -56,6 +56,11 @@ function merchantPublicKey() {
 const facilitatorUrl = process.env.REIN_FACILITATOR_URL ?? 'https://testnet.agentsmith.xyz/facilitator';
 const payTo = merchantPublicKey();
 const port = Number(process.env.PORT ?? 3000);
+// Bind loopback by default (Phase 6 security review): this demo process
+// reads the gitignored identities file to derive the merchant public
+// key, so it should not be reachable from the LAN unless the operator
+// explicitly asks (HOST=0.0.0.0).
+const host = process.env.HOST ?? '127.0.0.1';
 
 // OZ Channels testnet needs a (throwaway, testnet-only) API key; AgentSmith
 // and the self-hosted facilitator need none. The key travels via env only.
@@ -187,8 +192,8 @@ app.get('/api/vip', (_req, res) => {
   });
 });
 
-app.listen(port, () => {
-  console.log(`REIN merchant listening on http://localhost:${port}`);
+app.listen(port, host, () => {
+  console.log(`REIN merchant listening on http://${host}:${port}`);
   console.log(`  protected: GET /api/premium — 0.50 testnet USDC to ${payTo}`);
   console.log(`  denied demo: GET /api/vip — 2.00 testnet USDC (above the agent 1 USDC cap)`);
   console.log(`  facilitator: ${facilitatorUrl}`);

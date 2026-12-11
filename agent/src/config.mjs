@@ -122,6 +122,19 @@ export function loadConfig(overrides = {}) {
       `missing agent config: ${missing.join(', ')} — set them in .env / environment, or run scripts/deploy.mjs first`,
     );
   }
+  // Testnet-only guard (Phase 6 security review): the passphrase is
+  // env-overridable, and a stray mainnet passphrase + RPC URL would point
+  // these testnet keys at mainnet. Refuse anything but the testnet
+  // passphrase unless the operator explicitly opts out.
+  if (
+    cfg.networkPassphrase !== DEFAULTS.networkPassphrase &&
+    pick(env, fileEnv, 'REIN_ALLOW_NON_TESTNET') !== '1'
+  ) {
+    throw new Error(
+      `refusing non-testnet network passphrase "${cfg.networkPassphrase}" — REIN is testnet-only ` +
+        '(set REIN_ALLOW_NON_TESTNET=1 only if you really mean it)',
+    );
+  }
   return Object.freeze(cfg);
 }
 

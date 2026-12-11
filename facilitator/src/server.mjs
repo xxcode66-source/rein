@@ -1,17 +1,15 @@
 // REIN self-hosted x402 facilitator (Phase 3).
 //
-// WHY THIS EXISTS: the hosted x402 facilitators cannot settle a REIN
+// WHY THIS EXISTS: the x402.org hosted facilitator cannot settle a REIN
 // smart-account payment — proven by the 2026-12-10 probe
-// (docs/PHASE3.md):
-//   * OZ Channels + AgentSmith reject on the policy events
-//     (invalid_exact_stellar_payload_event_not_transfer) — fixed by
-//     removing the enforce event from rein-policy (contract change).
-//   * x402.org rejects on the fee: "simulation-derived fee 713,074
-//     stroops exceeds ceiling 50,000 stroops". A smart-account
-//     __check_auth (two policy enforces + delegated owner entry + TTL
-//     writes) costs ~713k stroops of resources; the hosted default
-//     ceiling is 50k. No hosted facilitator with a 50k ceiling can ever
-//     settle it, whatever the events do.
+// (docs/PHASE3.md): x402.org rejects on the fee ("simulation-derived fee
+// 596,486 stroops exceeds ceiling 50,000 stroops"). A smart-account
+// __check_auth (policy enforces + delegated signer entry + TTL writes)
+// costs ~596k stroops cold / ~117k warm; a 50k ceiling can never settle
+// it, whatever the events do. (OZ Channels and AgentSmith run higher
+// ceilings and both DO settle REIN payments — this self-hosted server is
+// the fallback for when no hosted facilitator is reachable, and proof
+// that a raised ceiling alone suffices.)
 //
 // This server runs the SAME reference facilitator implementation the
 // hosted ones run — @x402/stellar's ExactStellarScheme (the OZ Channels
@@ -40,6 +38,11 @@ const RPC_URL = process.env.STELLAR_RPC_URL ?? 'https://soroban-testnet.stellar.
 const HORIZON_URL = process.env.HORIZON_URL ?? 'https://horizon-testnet.stellar.org';
 const NETWORK = 'stellar:testnet';
 const PORT = Number(process.env.PORT ?? 4100);
+// Bind loopback by default (Phase 6 security review): /settle is
+// unauthenticated and spends this facilitator's XLM on fees, so anyone
+// who can reach the port can drain the fee balance with valid payments.
+// HOST=0.0.0.0 only behind your own auth/rate-limiting.
+const HOST = process.env.HOST ?? '127.0.0.1';
 const MAX_FEE = Number(process.env.REIN_FACILITATOR_MAX_FEE ?? 1_000_000);
 const INCLUSION_FEE = Number(process.env.REIN_FACILITATOR_INCLUSION_FEE ?? 100);
 
@@ -122,9 +125,9 @@ app.post('/settle', async (req, res) => {
 });
 
 await ensureFunded();
-app.listen(PORT, () => {
-  console.log(`REIN facilitator listening on http://localhost:${PORT}`);
+app.listen(PORT, HOST, () => {
+  console.log(`REIN facilitator listening on http://${HOST}:${PORT}`);
   console.log(`  signer: ${signer.address}`);
-  console.log(`  maxTransactionFeeStroops: ${MAX_FEE} (raised ceiling — hosted default is 50,000; REIN needs ~713,074)`);
+  console.log(`  maxTransactionFeeStroops: ${MAX_FEE} (raised ceiling — hosted default is 50,000; REIN needs ~596k cold)`);
   console.log(`  inclusionFeeStroops: ${INCLUSION_FEE}`);
 });
