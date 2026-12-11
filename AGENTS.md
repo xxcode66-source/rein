@@ -33,7 +33,8 @@ merchant/           Merchant demo API (Phase 3: x402 endpoint, /api/premium + /a
 facilitator/        Self-hosted x402 facilitator, raised fee ceiling (Phase 3 fallback)
 web/                Owner dashboard (Phase 5: live policy/budget/history, passkey panel, revoke demo)
 scripts/            Deploy + demo scripts (deploy.mjs, add-x402-rule.mjs, demo.sh, e2e-x402.mjs, ...)
-docs/               ARCHITECTURE.md, RESEARCH.md, DEPLOYMENTS.md, PHASE2.md, PHASE3.md, PHASE4.md, PHASE5.md
+docs/               ARCHITECTURE.md, RESEARCH.md, DEPLOYMENTS.md, PHASE2.md, PHASE3.md, PHASE4.md, PHASE5.md,
+                    SECURITY-REVIEW.md, DEMO-VIDEO-SCRIPT.md, SUBMISSION.md (Phase 6)
 ```
 
 ## Versions (pinned — do not bump without recording why)
@@ -86,14 +87,13 @@ cd contracts && cargo test
 cd contracts && cargo test -p rein-policy -- --nocapture
 
 # 4. Deploy to testnet (Node script — the Stellar CLI cannot reach testnet
-#    RPC from this VM; see scripts/deploy.mjs. deploy.sh is the old
-#    CLI-based script and is superseded — do not use it.)
+#    RPC from this VM; see scripts/deploy.mjs)
 node scripts/deploy.mjs
 
 # 5. Agent client (Phase 2): pay from the smart account
 node agent/src/cli.mjs status
 node agent/src/cli.mjs pay --to <G-address> --amount 0.5
-cd agent && npm test   # 24 unit tests (offline)
+cd agent && npm test   # 27 unit tests (offline)
 
 # 6. Demo (Phase 4; one command, see README.md "How to run")
 ./scripts/demo.sh
@@ -109,12 +109,16 @@ NODE_USE_ENV_PROXY=1 node merchant/src/server.mjs   # terminal 1
 NODE_USE_ENV_PROXY=1 node scripts/e2e-x402.mjs http://localhost:3000  # terminal 2
 
 # 8. Owner dashboard (Phase 5; localhost only — management endpoints sign
-#    server-side with the testnet owner key, MOCK/demo-only auth)
+#    server-side with the testnet owner key, MOCK/demo-only auth,
+#    CSRF/rebinding-guarded since Phase 6; see docs/SECURITY-REVIEW.md)
 npm run dashboard   # http://localhost:4173 (NODE_USE_ENV_PROXY=1 on this VM)
 cd web && npm test  # 11 unit tests (budget math + history)
 
-# 9. Checks (no JS formatter is configured in this repo; the checks are
-#    node --check per workspace + cargo fmt for Rust)
+# 9. Checks (no JS formatter is configured — Prettier would reformat
+#    25-29 files; gap documented in README. Checks are node --check per
+#    workspace + cargo fmt for Rust. CI in .github/workflows/ci.yml runs
+#    all of these + full test suites + stellar contract build; it was
+#    validated locally in Phase 6 and has NOT run on GitHub yet.)
 cd agent && npm run check && cd ../merchant && npm run check && cd ../facilitator && npm run check && cd ../web && npm run check
 cd ../contracts && cargo fmt --check   # run from inside contracts/ (the root Cargo.toml is a virtual manifest)
 ```
@@ -131,6 +135,15 @@ cd ../contracts && cargo fmt --check   # run from inside contracts/ (the root Ca
   part (Phase 2) or creates a fresh x402 rule once
   (`scripts/add-x402-rule.mjs --force`).
 - Never run the demo against mainnet. Never commit the state files.
+
+## Submission state (Phase 6, 2026-12-11)
+
+Phases 1–6 are complete locally (annotated tag `v1.0.0`). What remains
+is owner-only and listed in `docs/SUBMISSION.md`: push to
+`xxcode66-source/rein` with a transient PAT (revoke it right after),
+check the first GitHub Actions CI run, submit on DoraHacks Dec 27–28,
+optional demo video (`docs/DEMO-VIDEO-SCRIPT.md`), Didit verification
+if REIN wins. Do not register/submit anything on DoraHacks from here.
 
 ## Rules for working here
 

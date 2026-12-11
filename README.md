@@ -117,10 +117,10 @@ attempts create no transaction at all.
 | Phase 0 — Research | Done (`docs/RESEARCH.md`) |
 | Phase 1 — Policy contract + tests + testnet deploy | **Done 2026-12-10**: contracts + 76 tests green + WASM built; deployed to testnet (account `CBSI23FBHGMJASQHFQCFBPEOJTNUMGPXQR6WTXWY63BZZ7VSJH362AYP`), funded with 50 USDC, live smoke test passed (approved 0.5 USDC payment + over-cap and unknown-merchant rejections). See `docs/DEPLOYMENTS.md`. Note: the Stellar CLI cannot reach testnet RPC from this VM, so deploy/smoke test go through the Node scripts (`@stellar/stellar-sdk` 17.4.0). |
 | Phase 2 — Agent payments via CLI/script | **Done 2026-12-10**: reusable agent client in `agent/` (CLI + module, 16 unit tests); behaviors A–G demonstrated live on testnet through the client (approved 0.5 USDC tx `5b01dd0f...`, over-cap / unknown-merchant / disallowed-asset / over-budget / post-revoke / self-modification all rejected; budget drained to 10/10 USDC, account 39.5 USDC). One real bug found and fixed: two copies of the JS SDK broke auth — repo is now npm workspaces with a single hoisted SDK 17.4.0. See `docs/PHASE2.md`. Gate 2: **PASS**, no scope cut. |
-| Phase 3 — Merchant demo + x402 | **Done 2026-12-10**: facilitator probe (rule 5) — OZ Channels and AgentSmith both `/verify` AND `/settle` a REIN smart-account payment live (OZ tx `e0c7642786490a509597bc75a8fec607e18847bf6224e76855ddc3d4f34a45e6`, AgentSmith tx `fe1f31310e5f486d2cce28f37b05cb22731a0c00b607bbaab6baebea6290795f`); x402.org cannot (fee ceiling 50,000 stroops vs REIN's ~596k cold / ~117k warm). Merchant demo API in `merchant/` + agent x402 client (`agent/src/x402.mjs`, 24 unit tests) + self-hosted facilitator fallback (`facilitator/`, raised 1,000,000-stroop ceiling). End-to-end live: agent pays 0.50 USDC for `/api/premium` via AgentSmith (tx `23e735a999bb05666c3ea062b3ecc43d2fcfb90d8c0481639f7a811e7f7dd8d0`); over-cap `/api/vip` (2 USDC) denied with no tx hash. See `docs/PHASE3.md`. |
+| Phase 3 — Merchant demo + x402 | **Done 2026-12-10**: facilitator probe (rule 5) — OZ Channels and AgentSmith both `/verify` AND `/settle` a REIN smart-account payment live (OZ tx `e0c7642786490a509597bc75a8fec607e18847bf6224e76855ddc3d4f34a45e6`, AgentSmith tx `fe1f31310e5f486d2cce28f37b05cb22731a0c00b607bbaab6baebea6290795f`); x402.org cannot (fee ceiling 50,000 stroops vs REIN's ~596k cold / ~117k warm). Merchant demo API in `merchant/` + agent x402 client (`agent/src/x402.mjs`; agent suite now 27 unit tests) + self-hosted facilitator fallback (`facilitator/`, raised 1,000,000-stroop ceiling). End-to-end live: agent pays 0.50 USDC for `/api/premium` via AgentSmith (tx `23e735a999bb05666c3ea062b3ecc43d2fcfb90d8c0481639f7a811e7f7dd8d0`); over-cap `/api/vip` (2 USDC) denied with no tx hash. See `docs/PHASE3.md`. |
 | Phase 4 — Docs + one-command demo | **Done 2026-12-11**: this README, `AGENTS.md`, `scripts/demo.sh` (one command: bootstrap a fresh clone, run the Phase 2 direct demo + the Phase 3 x402 end-to-end, print evidence), `docs/PHASE4.md` (clean-clone verification record). Latest demo run settled another premium payment live, tx `03dcf994ac0b63554a86c230f4ef5a5ebf24cee82797e6abbafc66bdb81711a5` (ledger 6180008). |
 | Phase 5 — Dashboard | **Done 2026-12-11**: owner dashboard in `web/` (`npm run dashboard`, http://localhost:4173) — live rules/caps/budgets/remaining per agent rule, policy edits verified by on-chain read-back, allowed history from RPC transfer events + denied history from the denial log and seeded Phase 1/2/3 evidence, revoke demo on a dedicated rule (pay → revoke → denied, no tx hash). Passkey panel uses Smart Account Kit in the browser; it could not complete in the build environment (no WebAuthn authenticator — evidence in `docs/PHASE5.md`), so management auth is labelled **MOCK/demo-only** server-side testnet owner-key signing. See `docs/PHASE5.md`. |
-| Phase 6 — Polish + submit | Not started (submit Dec 27–28) |
+| Phase 6 — Polish + submit prep | **Done 2026-12-11** (everything except the owner's push + DoraHacks submit): GitHub Actions CI (`.github/workflows/ci.yml` — YAML parsed and every command run locally; **not yet run on GitHub**, repo unpushed), security review of our own code (`docs/SECURITY-REVIEW.md`; fixes: dashboard CSRF/DNS-rebinding guard, loopback binds for merchant/facilitator, testnet-passphrase guard, merchant public key no longer read from the secrets file), demo video script (`docs/DEMO-VIDEO-SCRIPT.md`), ready-to-paste submission package (`docs/SUBMISSION.md`), local annotated tag `v1.0.0`. Final verification: contracts 76/76, agent 27/27, web 11/11; `./scripts/demo.sh` PASSED live (Phase 2 part honestly skipped — main-rule budget exhausted 10/10, which is the budget working; x402 premium settled tx `792be9c928b90e2c07024996195707a52ab1131f522a2e2f549b746ae0a2dfa9`, ledger 6194061; VIP denied, no tx); dashboard `/api/status` + `/api/history` verified. Owner actions remaining: push + revoke PAT, DoraHacks submit Dec 27–28, optional demo video, Didit if winning (checklist in `docs/SUBMISSION.md`). |
 | MPP support | Stretch — not started |
 | Sponsored fees via Relayer | Stretch — not started |
 | Per-merchant limits | Stretch — not started |
@@ -160,8 +160,9 @@ What REIN adds on top of that baseline: the **OpenZeppelin smart-account /
 policy architecture** (passkey C-address account, agent as a restricted
 delegated signer, policies attached to the account itself rather than a
 separate treasury/vault), a **custom policy combining per-tx cap + merchant
-allowlist + asset check** in one contract, per-merchant limits and an
-agent-payments dashboard (stretch), and an open, test-first implementation
+allowlist + asset check** in one contract, an owner dashboard with
+live budgets and allowed+denied history (per-merchant limits remain
+stretch), and an open, test-first implementation
 with a full A–G behavior matrix. The "already built (a lot)" list from the
 hackathon (shielded pools/mixers, x402 paywalls, agent registries/
 marketplaces, ZK KYC gates, proof-of-reserves, Battleship/poker clones)
@@ -171,7 +172,15 @@ already exists, so the working product has to earn it.
 ## ⚠️ Warnings — read before using
 
 - **Testnet only.** This project is built and demonstrated on Stellar
-  testnet. Do not use it with real funds.
+  testnet. Do not use it with real funds. (The agent client now refuses
+  a non-testnet network passphrase unless `REIN_ALLOW_NON_TESTNET=1`.)
+- **Dashboard is unauthenticated and localhost-only.** Management
+  endpoints sign server-side with the gitignored testnet owner key
+  (MOCK/demo-only auth, labelled in the UI). The server binds
+  `127.0.0.1` and rejects cross-origin/rebinding requests (loopback
+  `Host` + custom header required for mutations), but any process on
+  your machine can still call it. Never expose port 4173. See
+  `docs/SECURITY-REVIEW.md`.
 - **Unaudited integration software.** The Smart Account Kit SDK, demo,
   relayer proxy, and indexer integration have not received an independent
   third-party security audit. Defects can cause unauthorized transactions,
@@ -337,7 +346,7 @@ cd contracts && stellar contract build
 
 ```sh
 cd contracts && cargo test        # 76 unit tests green
-cd ../agent && npm test            # 24 unit tests (offline)
+cd ../agent && npm test            # 27 unit tests (offline)
 cd ../web && npm test              # 11 unit tests (budget math + history)
 ```
 
@@ -349,8 +358,14 @@ integer overflow, TTL handling, no-event-on-payment-path, history
 capacity). See `contracts/rein-policy/src/test.rs`.
 
 Lint/format (whatever is configured — there is no JS formatter
-configured in this repo; the checks are `node --check` per workspace
-and `cargo fmt` for Rust):
+configured in this repo: Prettier was evaluated in Phase 6 and would
+reformat 25–29 files, i.e. whole-codebase churn, so the gap is
+documented instead of silently reformatting; `cargo clippy` was not
+run — not installed for the active toolchain. The checks are
+`node --check` per workspace and `cargo fmt` for Rust; CI
+(`.github/workflows/ci.yml`) runs all of them plus the full test
+suites and `stellar contract build` — validated locally, not yet run
+on GitHub):
 
 ```sh
 cd agent && npm run check          # node --check on every agent source file
@@ -433,7 +448,7 @@ node agent/src/cli.mjs status
 node agent/src/cli.mjs pay --to <G-address> --amount 0.5
 node agent/src/cli.mjs pay --to <G-address> --amount 0.5 --json
 node agent/src/cli.mjs prepare-stranger
-cd agent && npm test   # 24 unit tests (offline)
+cd agent && npm test   # 27 unit tests (offline)
 ```
 
 Full docs: `agent/README.md`. Live A–G evidence: `docs/PHASE2.md`.
@@ -522,6 +537,7 @@ Horizon. Full record: `docs/DEPLOYMENTS.md`.
 | Phase 3: AgentSmith `/settle` a smart-account payment | `fe1f31310e5f486d2cce28f37b05cb22731a0c00b607bbaab6baebea6290795f` | 6179661 |
 | Phase 3 e2e: premium 0.50 USDC paid via `fetchWithX402` | `23e735a999bb05666c3ea062b3ecc43d2fcfb90d8c0481639f7a811e7f7dd8d0` | 6179719 |
 | Phase 4 demo: premium 0.50 USDC paid via `./scripts/demo.sh` | `03dcf994ac0b63554a86c230f4ef5a5ebf24cee82797e6abbafc66bdb81711a5` | 6180008 |
+| Phase 6 final demo: premium 0.50 USDC paid via `./scripts/demo.sh` | `792be9c928b90e2c07024996195707a52ab1131f522a2e2f549b746ae0a2dfa9` | 6194061 |
 
 Demo wiring (live deployment): owner `GA67ZBL6KLSPMZMOQBKMXGIELNXIJBIY7N3EKQIHJTAEBNCKE4FBKFMM`
 (Default rule id 0), agent
@@ -557,5 +573,7 @@ scripts/            deploy.mjs, deploy-rein-policy-v2.mjs, add-x402-rule.mjs,
                     smart-account-auth.mjs, fund-account.mjs,
                     smoke-test.mjs, write-deployments.mjs, e2e-x402.mjs
 docs/               ARCHITECTURE.md, RESEARCH.md, DEPLOYMENTS.md,
-                    PHASE2.md, PHASE3.md, PHASE4.md, PHASE5.md
+                    PHASE2.md, PHASE3.md, PHASE4.md, PHASE5.md,
+                    SECURITY-REVIEW.md, DEMO-VIDEO-SCRIPT.md, SUBMISSION.md
+.github/workflows/  CI (contracts + JS; validated locally, not yet run on GitHub)
 ```
