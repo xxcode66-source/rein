@@ -1,0 +1,87 @@
+# REIN CI — contract tests, JS tests, format/syntax checks, contract build.
+#
+# NOTE (Phase 6, 2026-12-11): this workflow was validated locally (YAML
+# parsed, every command below run by hand on the dev VM) but has NOT run
+# on GitHub yet — the repo has not been pushed. First push will be its
+# first real run; treat a red first run as a CI bug to fix, not a
+# surprise. Versions mirror README.md "Versions (pinned)".
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    name: Contracts (cargo test + fmt + stellar contract build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable + rustfmt + wasm32v1-none
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt --target wasm32v1-none
+          rustup default stable
+          cargo --version
+          rustc --version
+
+      - name: Cache cargo registry + contract target dir
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            contracts/target
+          key: cargo-${{ runner.os }}-${{ hashFiles('contracts/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+
+      - name: cargo fmt --check
+        working-directory: contracts
+        run: cargo fmt --check
+
+      - name: cargo test (76 tests)
+        working-directory: contracts
+        run: cargo test
+
+      - name: Install Stellar CLI 30.0.1 (pinned)
+        run: |
+          curl -L -o stellar.tar.gz https://github.com/stellar/stellar-cli/releases/download/v30.0.1/stellar-cli-30.0.1-x86_64-unknown-linux-gnu.tar.gz
+          tar xzf stellar.tar.gz --no-same-owner
+          mkdir -p "$HOME/.cargo/bin"
+          mv stellar "$HOME/.cargo/bin/stellar"
+          "$HOME/.cargo/bin/stellar" --version
+
+      - name: stellar contract build
+        working-directory: contracts
+        run: stellar contract build
+
+  js:
+    name: JS (agent + web tests, node --check)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: npm ci (workspaces, single hoisted SDK 17.4.0)
+        run: npm ci
+
+      - name: Agent unit tests
+        run: npm run test:agent
+
+      - name: Web unit tests
+        run: npm run test:web
+
+      - name: node --check (every workspace + scripts)
+        run: |
+          npm --workspace rein-agent run check
+          npm --workspace rein-merchant run check
+          npm --workspace rein-facilitator run check
+          npm --workspace rein-web run check
+          for f in scripts/*.mjs; do node --check "$f"; done
